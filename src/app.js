@@ -3648,15 +3648,12 @@
     popup._modeSection.style.display = supM.length ? "" : "none";
     const showEco = !!(singleDevice && tstatHasEco(t));
     popup._ecoSection.style.display = showEco ? "" : "none";
-    if (showEco && popup._ecoBtn) {
-      const on = tstatEcoOn(t);
-      const modeOff = tm === "off";
+      if (showEco && popup._ecoBtn) {
+      const on = tstatEcoOn(t) && tm !== "off";
       popup._ecoBtn.classList.toggle("active", on);
-      popup._ecoBtn.disabled = noneSelected || modeOff;
+      popup._ecoBtn.disabled = noneSelected;
       popup._ecoBtn.setAttribute("aria-pressed", on ? "true" : "false");
-      popup._ecoBtn.setAttribute("aria-label", modeOff
-        ? "Eco needs heat, cool, or auto"
-        : (on ? "Turn Eco off" : "Turn Eco on"));
+      popup._ecoBtn.setAttribute("aria-label", on ? "Turn Eco off" : "Turn Eco on");
     }
 
     const useComfortFan = deviceHasComfortFan(t);
@@ -3989,16 +3986,41 @@
     armOptimisticSettle(id, 4000);
   }
 
+  // Some Nest models reject Eco while Off. Heat, cool, or auto has to be set first.
+  function tstatEcoResumeMode(t) {
+    const modes = supportedModes(t).map((m) => String(m).toLowerCase());
+    if (modes.includes("auto")) return "auto";
+    if (modes.includes("heat")) return "heat";
+    if (modes.includes("cool")) return "cool";
+    return null;
+  }
+
   function commitEcoMode(id, on) {
     const t = thermostats.find((x) => x.i === id);
     if (!tstatHasEco(t)) return false;
-    if (on && String(t.tm || "").toLowerCase() === "off") return false;
     const mode = on ? "MANUAL_ECO" : "OFF";
-    if (String(t.eco || "") === mode) return false;
-    applyTstatEcoOptimistic(id, mode);
+    const tm = String(t.tm || "").toLowerCase();
+    const resume = on && tm === "off" ? tstatEcoResumeMode(t) : null;
+    const ecoSame = String(t.eco || "") === mode;
+    if (ecoSame && !resume) return false;
+    if (resume) {
+      applyTstatModeOptimistic([id], resume);
+      const live = thermostats.find((x) => x.i === id);
+      if (live) live.os = "idle";
+    }
+    if (!ecoSame) applyTstatEcoOptimistic(id, mode);
     updateClimateWidgets();
     refreshOpenTstatQuickPopups();
-    sendCmd(id, "setEcoMode", mode);
+    const cmds = [];
+    if (resume) {
+      const { cmd, key } = modeCmdForKey(resume);
+      if (t.hasCm && (cmd === "setMode" || cmd === "setComfortMode")) cmds.push({ id, cmd: "setComfortMode", val: key });
+      else if (cmd === "setMode") cmds.push({ id, cmd, val: key });
+      else cmds.push({ id, cmd });
+    }
+    if (!ecoSame) cmds.push({ id, cmd: "setEcoMode", val: mode });
+    if (cmds.length === 1) sendCmd(cmds[0].id, cmds[0].cmd, cmds[0].val);
+    else if (cmds.length > 1) sendCmdBatch(cmds);
     reconcileTstat(id);
     return true;
   }
@@ -4008,9 +4030,10 @@
     const id = tstatSession.ids[0];
     const t = thermostats.find((x) => x.i === id);
     if (!tstatHasEco(t)) return;
-    if (on && String(t.tm || "").toLowerCase() === "off") return;
     const mode = on ? "MANUAL_ECO" : "OFF";
-    if (String(t.eco || "") === mode) return;
+    const tm = String(t.tm || "").toLowerCase();
+    const resume = on && tm === "off" ? tstatEcoResumeMode(t) : null;
+    if (String(t.eco || "") === mode && !resume) return;
     hapticTap();
     commitEcoMode(id, on);
   }
@@ -4327,7 +4350,6 @@
       const key = b.dataset.modeKey;
       const active = key === "eco" ? ecoOn : (!ecoOn && key === current);
       b.classList.toggle("active", active);
-      if (key === "eco") b.disabled = current === "off";
       if (active) b.setAttribute("aria-selected", "true");
       else b.removeAttribute("aria-selected");
     }
@@ -4377,8 +4399,7 @@
       ecoBtn.setAttribute("role", "option");
       ecoBtn.dataset.modeKey = "eco";
       ecoBtn.textContent = "Eco";
-      ecoBtn.disabled = current === "off";
-      ecoBtn.setAttribute("aria-label", current === "off" ? "Eco needs heat, cool, or auto" : "Eco");
+      ecoBtn.setAttribute("aria-label", "Eco");
       if (ecoOn) {
         ecoBtn.classList.add("active");
         ecoBtn.setAttribute("aria-selected", "true");
@@ -4387,7 +4408,7 @@
         e.stopPropagation();
         const live = thermostats.find((x) => x.i === tstatId);
         const liveTm = String(live?.tm || "").toLowerCase();
-        if (!live || liveTm === "off" || (tstatEcoOn(live) && liveTm !== "off")) {
+        if (!live || (tstatEcoOn(live) && liveTm !== "off")) {
           closeFavoriteTstatModeMenu();
           return;
         }
@@ -5557,6 +5578,7 @@
       renderTstatDial();
       renderTstatControls();
     }
+    postCall("updateRoomMeta");
   }
 
   function setStatus(msg, isErr) {
@@ -9017,7 +9039,7 @@
       } else if (hasClimate && thermoByRoom.has(rid)) {
         const t = (thermoByRoom.get(rid) || [])[0];
         const tm = String(t?.tm || "").toLowerCase();
-        text = tm && tm !== "off" ? tm : "Thermostat";
+        text = (tstatEcoOn(t) && tm !== "off") ? "Eco" : tstatModeDisplayLabel(tm || "off");
       } else if (hasClimate && sensorByRoom.has(rid)) {
         text = (sensorByRoom.get(rid)[0]?.n) || "Temperature";
       } else {

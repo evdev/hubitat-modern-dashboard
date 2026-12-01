@@ -1,4 +1,4 @@
-// Modern Dashboard v0.4.79
+// Modern Dashboard v0.4.80
 // Author: Ephrayim (evdev)
 // Distribution: https://github.com/evdev/hubitat-modern-dashboard
 // License: Apache License 2.0 (see LICENSE in repository)
@@ -16,7 +16,7 @@ import groovy.transform.Field
 @Field private static String LOCAL_ASSET_CACHE_VERSION = ""
 @Field private static int LOCAL_ASSET_CACHE_BYTES = 0
 @Field private static final int LOCAL_ASSET_CACHE_MAX_BYTES = 768 * 1024
-@Field private static final String MLD_DEPLOYED_VERSION = "0.4.79"
+@Field private static final String MLD_DEPLOYED_VERSION = "0.4.80"
 @Field private static List LOCAL_FILE_NAME_CACHE = null
 @Field private static long LOCAL_FILE_NAME_CACHE_AT = 0L
 @Field private static final long LOCAL_FILE_NAME_CACHE_TTL = 30000L
@@ -61,7 +61,7 @@ def mainPage() {
     def localUrl = dashboardUrl(true)
     def cloudUrl = dashboardUrl(false)
     def lightsCount = devicePickerCount(lights) + devicePickerCount(outletSwitches)
-    def climateCount = devicePickerCount(thermostats) + devicePickerCount(tempSensors)
+    def climateCount = allThermostats().size() + devicePickerCount(tempSensors)
     def shadesMediaCount = devicePickerCount(windowShades) + devicePickerCount(windowBlinds) +
         devicePickerCount(windowShadesLevel) + devicePickerCount(ceilingFans) +
         devicePickerCount(musicPlayers) + devicePickerCount(audioSpeakers) +
@@ -87,7 +87,7 @@ def mainPage() {
                 "<b>Hub-only:</b> UI and API run on your hub — no Maker API." +
                 (schedulerDisabled != true ? " <b>Scheduler:</b> manage schedules from the dashboard, including remotely." : "")
             )
-            paragraph "<small>Version 0.4.79 · Ephrayim (evdev) · Apache License 2.0 · <a href='https://github.com/evdev/hubitat-modern-dashboard' target='_blank'>Source</a></small>"
+            paragraph "<small>Version 0.4.80 · Ephrayim (evdev) · Apache License 2.0 · <a href='https://github.com/evdev/hubitat-modern-dashboard' target='_blank'>Source</a></small>"
         }
         if (assetsOk) {
             section("Dashboard links") {
@@ -141,6 +141,9 @@ def mainPage() {
         section(sectionTitleWithCount("Climate", climateCount), hideable: true, hidden: climateSectionCollapsed()) {
             input "thermostats", "capability.thermostat", title: "Select your thermostats",
                 multiple: true, required: false, showFilter: true, submitOnChange: true
+            input "ecobeeThermostats", "device.EcobeeThermostat", title: "Ecobee thermostats (built-in Hubitat driver)",
+                multiple: true, required: false, showFilter: true, submitOnChange: true
+            paragraph "<small>Hubitat's built-in <b>Ecobee Thermostat</b> driver is its own device type. Select those thermostats in the second list. Remote Ecobee sensors stay under Temperature sensors.</small>"
             input "thermostatsPopupEnabled", "bool", title: "Show thermostats in dashboard quick menu", defaultValue: true, submitOnChange: true
             input "tempSensors", "capability.temperatureMeasurement", title: "Temperature sensors (display only)",
                 multiple: true, required: false, showFilter: true, submitOnChange: true
@@ -2192,7 +2195,7 @@ def holidayUploadDevices(kind) {
     if (kind == "lock") return locks
     if (kind == "blind") return allWindowShades()
     if (kind == "fan") return ceilingFans
-    if (kind == "thermostat") return thermostats
+    if (kind == "thermostat") return allThermostats()
     return null
 }
 
@@ -2519,7 +2522,8 @@ def logCmdFailure(dev, cmd, val, err) {
 def logInit() {
     if (lights) { log.info "Modern Dashboard: ${lights.size()} light(s) authorized" }
     if (outletSwitches) { log.info "Modern Dashboard: ${outletSwitches.size()} outlet(s) authorized" }
-    if (thermostats) { log.info "Modern Dashboard: ${thermostats.size()} thermostat(s) authorized" }
+    def thermoCount = allThermostats().size()
+    if (thermoCount) { log.info "Modern Dashboard: ${thermoCount} thermostat(s) authorized" }
     if (tempSensors) { log.info "Modern Dashboard: ${tempSensors.size()} temperature sensor(s) authorized" }
     def sensorCount = allSensorDevices()?.size() ?: 0
     if (sensorCount) { log.info "Modern Dashboard: ${sensorCount} other sensor(s) authorized" }
@@ -2664,6 +2668,24 @@ def asDeviceList(val) {
     if (val == null) return []
     if (val instanceof Collection) return val as List
     return [val]
+}
+
+// capability.thermostat plus Hubitat's built-in Ecobee Thermostat driver, which
+// is a separate device type and is left out of that capability list.
+def allThermostats() {
+    def out = []
+    def seen = [:]
+    for (list in [thermostats, ecobeeThermostats]) {
+        for (d in asDeviceList(list)) {
+            if (d == null) continue
+            def key = null
+            try { key = d.id?.toString() } catch (e) { key = null }
+            if (!key || seen[key]) continue
+            seen[key] = true
+            out << d
+        }
+    }
+    return out
 }
 
 def allSensorDevices() {
@@ -3454,7 +3476,7 @@ def renderIndex() {
     // and do not proxy icons through Hubitat Cloud (binary responses get corrupted).
     // Version lives in the FILENAME, not a query string: raw.githubusercontent.com
     // caches by path only and ignores "?v=" for cache-key purposes (0.3.86).
-    def iconHref = "https://raw.githubusercontent.com/evdev/hubitat-modern-dashboard/beta/dist/upload/mld-icon-192-0.4.79.png"
+    def iconHref = "https://raw.githubusercontent.com/evdev/hubitat-modern-dashboard/beta/dist/upload/mld-icon-192-0.4.80.png"
     html = html.replaceAll(/href="icons\/icon-192\.png[^"]*"/, "href=\"${iconHref}\"")
     def title = htmlEsc(resolvedDashboardName())
     html = html.replace('<title>mDash</title>', "<title>${title}</title>")
@@ -3570,7 +3592,7 @@ def renderManifest() {
     // Version lives in the FILENAME (not "?v="): raw.githubusercontent.com ignores query
     // strings for cache-key purposes, so a query-only bump never busts its edge cache (0.3.86).
     for (def size : ["192", "512", "1024"]) {
-        def src = "https://raw.githubusercontent.com/evdev/hubitat-modern-dashboard/beta/dist/upload/mld-icon-${size}-0.4.79.png"
+        def src = "https://raw.githubusercontent.com/evdev/hubitat-modern-dashboard/beta/dist/upload/mld-icon-${size}-0.4.80.png"
         def sizes = "${size}x${size}"
         icons << '{"src":' + jsonStr(src) + ',"sizes":"' + sizes + '","type":"image/png","purpose":"any"}'
         icons << '{"src":' + jsonStr(src) + ',"sizes":"' + sizes + '","type":"image/png","purpose":"maskable"}'
@@ -3686,8 +3708,9 @@ def renderData() {
     }
     out << "],\"thermostats\":["
     first = true
-    if (thermostats) {
-        for (d in thermostats) {
+    def thermoList = allThermostats()
+    if (thermoList) {
+        for (d in thermoList) {
             if (!first) out << ","; first = false
             def rid = pollRoomId(d, roomsList)
             def tmode = safeCurrent(d, "thermostatMode")
@@ -3729,7 +3752,7 @@ def renderData() {
     }
     out << "],\"tempSensors\":["
     first = true
-    def thermoIds = thermostats ? thermostats.collect { it.id } : []
+    def thermoIds = thermoList ? thermoList.collect { it.id } : []
     if (tempSensors) {
         for (d in tempSensors) {
             if (thermoIds.contains(d.id)) continue
@@ -4550,7 +4573,7 @@ def introSectionCollapsed() {
 }
 
 def climateSectionCollapsed() {
-    return devicePickerCount(thermostats) == 0 && devicePickerCount(tempSensors) == 0
+    return allThermostats().size() == 0 && devicePickerCount(tempSensors) == 0
 }
 
 def shadesMediaSectionCollapsed() {
@@ -4821,7 +4844,7 @@ def renderDevice() {
         return renderJsonNoStore( withAuthJson(out.toString()), 200)
     }
     // thermostat?
-    def t = thermostats?.find { it.id.toString() == id.toString() }
+    def t = allThermostats().find { it.id.toString() == id.toString() }
     if (t != null) {
         maybeRefreshDevice(t)
         def hasFanMode = t.hasCapability("ThermostatFanMode") || t.hasAttribute("thermostatFanMode")
@@ -5271,7 +5294,7 @@ def executeOneCmd(id, c, v, pin) {
     }
     def dev = lights?.find { it.id.toString() == id.toString() }
     def outletDev = outletSwitches?.find { it.id.toString() == id.toString() }
-    def t = thermostats?.find { it.id.toString() == id.toString() }
+    def t = allThermostats().find { it.id.toString() == id.toString() }
     def lk = locks?.find { it.id.toString() == id.toString() }
     def garage = garageDoors?.find { it.id.toString() == id.toString() }
     def shade = allWindowShades()?.find { it.id.toString() == id.toString() }
@@ -5416,7 +5439,7 @@ def sanitizeRenameText(value) {
 
 def dashboardDeviceLists() {
     def lists = [
-        lights, outletSwitches, thermostats, locks, garageDoors, ceilingFans, valves,
+        lights, outletSwitches, allThermostats(), locks, garageDoors, ceilingFans, valves,
         cameras, rtspCameras, htmlTileDevices, tempSensors, allWindowShades(), allAudioDevices()
     ]
     for (spec in sensorTypeInputs()) lists << spec.list
@@ -6523,7 +6546,7 @@ def thermostatOrderJsonFragment() {
 
 def validThermostatIdSet() {
     def set = new HashSet()
-    for (d in asDeviceList(thermostats)) {
+    for (d in allThermostats()) {
         try { set.add(d.id.toString()) } catch (e) {}
     }
     return set
@@ -8065,7 +8088,7 @@ def validFavoriteIdSet() {
     def set = new HashSet()
     lights?.each { set.add(it.id.toString()) }
     outletSwitches?.each { set.add(it.id.toString()) }
-    thermostats?.each { set.add(it.id.toString()) }
+    allThermostats().each { set.add(it.id.toString()) }
     tempSensors?.each { set.add(it.id.toString()) }
     allSensorDevices()?.each { set.add(it.device.id.toString()) }
     locks?.each { set.add(it.id.toString()) }
@@ -8505,7 +8528,7 @@ def holidayRunKind(kind, st, result) {
     if (kind == "blind") dev = holidayFindDevice(allWindowShades(), id)
     else if (kind == "fan") dev = holidayFindDevice(ceilingFans, id)
     else if (kind == "lock") dev = holidayFindDevice(locks, id)
-    else if (kind == "thermostat") dev = holidayFindDevice(thermostats, id)
+    else if (kind == "thermostat") dev = holidayFindDevice(allThermostats(), id)
     if (!dev) {
         if (id) result.missing << id
         return
@@ -12038,7 +12061,7 @@ def runScheduleThermostatAction(action, result) {
     for (id in ids) {
         if (id == null) continue
         result.attempted++
-        def dev = thermostats?.find { it.id.toString() == id.toString() }
+        def dev = allThermostats().find { it.id.toString() == id.toString() }
         if (!dev) {
             result.missing << id.toString()
             continue
@@ -12373,7 +12396,7 @@ def schedulesValidateNormalized(s) {
         def tstatErr = thermostatSettingError(ac)
         if (tstatErr) return tstatErr
         for (id in scheduleThermostatIds(ac?.devices)) {
-            def dev = thermostats?.find { it.id.toString() == id.toString() }
+            def dev = allThermostats().find { it.id.toString() == id.toString() }
             if (!dev) continue
             def rangeErr = thermostatSettingError(ac, thermostatTempUnit(dev))
             if (rangeErr) return rangeErr
@@ -12400,7 +12423,7 @@ def schedulesUnknownDeviceError(s) {
     } else if (target == "thermostats") {
         def ids = scheduleThermostatIds(ac?.devices)
         for (id in ids) {
-            def dev = thermostats?.find { it.id.toString() == id.toString() }
+            def dev = allThermostats().find { it.id.toString() == id.toString() }
             if (!dev) return "thermostat ${id} is not available in the thermostats picker"
         }
     } else if (target == "locks" || target == "blinds" || target == "fans") {
@@ -12667,7 +12690,7 @@ def schedulesApplyDeviceNames(Map body) {
         if (!(list instanceof List)) list = (list != null && list.toString().trim()) ? [list] : []
         def ids = []
         for (item in list) {
-            def resolved = scheduleResolveDeviceToken(item, thermostats)
+            def resolved = scheduleResolveDeviceToken(item, allThermostats())
             if (resolved.error) return [ok: false, error: resolved.error]
             ids << resolved.id?.toString()
         }
@@ -13056,7 +13079,7 @@ def scheduleDeviceCatalog() {
     for (d in (ceilingFans ?: [])) {
         add(d, "fans", [controls: ["on", "speed"], speeds: scheduleFanSpeedChoices(d)])
     }
-    for (d in (thermostats ?: [])) {
+    for (d in allThermostats()) {
         def unit = "F"
         try { unit = thermostatTempUnit(d) } catch (e) {}
         def range = thermostatDialRange(unit) ?: [min: 50, max: 90]
