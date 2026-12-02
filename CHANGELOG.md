@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.80
+
+- **Thermostats:** Hubitat's built-in Ecobee driver has its own picker, so those thermostats can be selected with the other thermostats. Update Modern Dashboard.
+
+- **Thermostats:** Eco can be turned on while the thermostat is off. The dashboard sets heat, cool, or auto first, then Eco. A room shows Eco while it is on. Update Modern Dashboard.
+
 ## 0.4.79
 
 - **Thermostats:** Eco can be turned on from a favorite's mode menu. While Eco is on, the favorite, the room icon, and the mode button show Eco in green. Choosing another mode turns Eco off. Eco stays unavailable while the thermostat is off. Update Modern Dashboard.
