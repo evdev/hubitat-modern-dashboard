@@ -114,6 +114,10 @@ const HSM_MODE_TO_STATUS = {
 };
 
 let state = buildMockData(130);
+// Public snapshot summary ({ ts, count }) rides along on /data. Full device
+// states stay in previewSnapshots so a restore can put the lights back.
+state.snapshots = {};
+const previewSnapshots = {};
 // seed one sample schedule so the Scheduler nav is visible in preview
 state.schedules = [{
   id: "sc-demo-1", name: "Evening lights", enabled: true,
@@ -657,6 +661,59 @@ function validFavoriteDeviceIds() {
     ...(state.windowShades || []).map((s) => s.i),
     ...(state.ceilingFans || []).map((f) => f.i),
   ]);
+}
+
+function lightsInScope(scope, roomId) {
+  if (scope === "house") return state.devices.slice();
+  if (scope !== "room") return [];
+  const rid = roomId == null ? "" : String(roomId).trim();
+  if (rid === "-1") return state.devices.filter((d) => d.r == null || Number(d.r) === -1);
+  const n = Number(rid);
+  return state.devices.filter((d) => d.r === n || String(d.r) === rid);
+}
+
+function capturePreviewLight(dev) {
+  const snap = { s: dev.s ? 1 : 0 };
+  if (dev.d && dev.l != null) snap.l = dev.l;
+  if (dev.ct && dev.k != null) snap.k = dev.k;
+  if (dev.rgb) {
+    if (dev.h != null) snap.h = dev.h;
+    if (dev.sat != null) snap.sat = dev.sat;
+    if (dev.cm) snap.cm = dev.cm;
+  }
+  return snap;
+}
+
+function publishPreviewSnapshots() {
+  const pub = {};
+  for (const [key, snap] of Object.entries(previewSnapshots)) {
+    pub[key] = { ts: snap.ts, count: Array.isArray(snap.deviceIds) ? snap.deviceIds.length : 0 };
+  }
+  state.snapshots = pub;
+}
+
+function parsePreviewScope(body, url) {
+  const scope = String((body && body.scope != null ? body.scope : url.searchParams.get("scope")) ?? "").trim();
+  const hasRoom = !!(body && Object.prototype.hasOwnProperty.call(body, "roomId"));
+  const roomId = hasRoom ? body.roomId : url.searchParams.get("roomId");
+  if (!scope) return { error: "missing scope" };
+  if (scope !== "house" && scope !== "room") return { error: "invalid scope" };
+  if (scope === "room" && (roomId == null || String(roomId).trim() === "")) return { error: "missing roomId" };
+  const key = scope === "house" ? "house" : "room:" + String(roomId).trim();
+  return { scope, roomId, key };
+}
+
+function restorePreviewLight(dev, snap) {
+  if (!snap) return false;
+  if (Number(snap.s) === 0) {
+    applyCmd(dev.i, "off");
+    return true;
+  }
+  applyCmd(dev.i, "on");
+  if (snap.l != null && dev.d) applyCmd(dev.i, "setLevel", snap.l);
+  if (snap.k != null && dev.ct) applyCmd(dev.i, "setCT", snap.k);
+  if (snap.h != null && snap.sat != null && dev.rgb) applyCmd(dev.i, "setColor", snap.h + "," + snap.sat);
+  return true;
 }
 
 function applyCmd(id, c, v, pin) {
@@ -1401,6 +1458,68 @@ const server = createServer(async (req, res) => {
       failed: errors.length,
       errors,
     }));
+  }
+  // Room and whole-house on/off, plus save/restore. The hub serves these;
+  // without them the preview 404s and the dashboard flashes "Could not control lights".
+  if (p === "/lights/bulk" || p === "/snapshot/save" || p === "/snapshot/restore") {
+    let body = null;
+    if (req.method === "POST") {
+      try { body = await readJsonBody(req); } catch {
+        res.writeHead(400, { "Content-Type": "application/json" });
+        return res.end('{"ok":false,"error":"invalid json"}');
+      }
+    } else if (req.method !== "GET") {
+      res.writeHead(405, { "Content-Type": "application/json" });
+      return res.end('{"ok":false,"error":"method not allowed"}');
+    }
+    const auth = requireDashAuth(res, url, body);
+    if (!auth) return;
+    const parsed = parsePreviewScope(body, url);
+    if (parsed.error) {
+      res.writeHead(400, { "Content-Type": "application/json" });
+      return res.end(JSON.stringify({ ok: false, error: parsed.error }));
+    }
+    const lights = lightsInScope(parsed.scope, parsed.roomId);
+    if (p === "/lights/bulk") {
+      const cmd = String((body && body.cmd != null ? body.cmd : url.searchParams.get("cmd")) ?? "").trim();
+      if (cmd !== "on" && cmd !== "off") {
+        res.writeHead(400, { "Content-Type": "application/json" });
+        return res.end('{"ok":false,"error":"invalid cmd"}');
+      }
+      let changed = 0;
+      for (const dev of lights) {
+        if ((cmd === "on" && dev.s) || (cmd === "off" && !dev.s)) continue;
+        applyCmd(dev.i, cmd);
+        changed++;
+      }
+      res.writeHead(200, { "Content-Type": "application/json" });
+      return res.end(JSON.stringify({ ok: true, async: false, total: changed, cmd, scope: parsed.scope }));
+    }
+    if (p === "/snapshot/save") {
+      const devices = {};
+      const deviceIds = [];
+      for (const dev of lights) {
+        deviceIds.push(dev.i);
+        devices[String(dev.i)] = capturePreviewLight(dev);
+      }
+      const ts = Date.now();
+      previewSnapshots[parsed.key] = { ts, deviceIds, devices };
+      publishPreviewSnapshots();
+      res.writeHead(200, { "Content-Type": "application/json" });
+      return res.end(JSON.stringify({ ok: true, ts, count: deviceIds.length, scope: parsed.key }));
+    }
+    const snap = previewSnapshots[parsed.key];
+    if (!snap) {
+      res.writeHead(404, { "Content-Type": "application/json" });
+      return res.end('{"ok":false,"error":"no snapshot"}');
+    }
+    let restored = 0;
+    for (const id of snap.deviceIds) {
+      const dev = state.devices.find((d) => d.i === id);
+      if (dev && restorePreviewLight(dev, snap.devices[String(id)])) restored++;
+    }
+    res.writeHead(200, { "Content-Type": "application/json" });
+    return res.end(JSON.stringify({ ok: true, async: false, total: restored, scope: parsed.key }));
   }
   if (p === "/settings/room-order" || p === "/room-order") {
     const orderParam = url.searchParams.get("order");
@@ -3126,7 +3245,16 @@ let synagogueWait = null;
 
 function ensureSynagogueProc() {
   if (synagogueProc) return;
-  synagogueProc = spawn("groovy", ["preview/verify-synagogue.groovy", "serve"], { cwd: root });
+  // Attach the error listener before the child can fail. A missing `groovy`
+  // binary emits "error" on the next tick, and with no listener Node exits.
+  const proc = spawn("groovy", ["preview/verify-synagogue.groovy", "serve"], { cwd: root });
+  proc.on("error", (err) => {
+    if (synagogueProc === proc) synagogueProc = null;
+    const wait = synagogueWait;
+    synagogueWait = null;
+    if (wait) wait.reject(new Error("Synagogue preview needs Groovy on PATH (" + (err.code || err.message) + ")"));
+  });
+  synagogueProc = proc;
   synagogueProc.stdout.setEncoding("utf8");
   synagogueProc.stderr.setEncoding("utf8");
   synagogueProc.stdout.on("data", (chunk) => {
@@ -3148,10 +3276,20 @@ function ensureSynagogueProc() {
 }
 
 function synagoguePreviewCall(payload) {
-  synagogueQueue = synagogueQueue.then(() => new Promise((resolve, reject) => {
+  const run = synagogueQueue.catch(() => {}).then(() => new Promise((resolve, reject) => {
     ensureSynagogueProc();
+    if (!synagogueProc) {
+      reject(new Error("Synagogue preview needs Groovy on PATH"));
+      return;
+    }
     synagogueWait = { resolve, reject };
-    synagogueProc.stdin.write(JSON.stringify(payload) + "\n");
+    try {
+      synagogueProc.stdin.write(JSON.stringify(payload) + "\n");
+    } catch (err) {
+      synagogueWait = null;
+      reject(err);
+      return;
+    }
     setTimeout(() => {
       if (synagogueWait && synagogueWait.resolve === resolve) {
         synagogueWait = null;
@@ -3159,7 +3297,9 @@ function synagoguePreviewCall(payload) {
       }
     }, 60000);
   }));
-  return synagogueQueue;
+  // Keep later calls alive after one preview failure (for example, no Groovy).
+  synagogueQueue = run.catch(() => {});
+  return run;
 }
 
 const PORT = process.env.PORT || 4321;

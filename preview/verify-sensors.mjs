@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { buildMergedSensorCard, sensorCardFilterTypes, sensorTemperatureReading, climateSensorsByRoom } from "./merge-sensor-card.mjs";
 import { filterSensorExForType, sensorLastEventLine, sensorCardFootText, mockSensorExFooter } from "./sensor-ex-display.mjs";
+import { unlockPreview as previewUnlock } from "./preview-auth.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const PORT = String(18000 + Math.floor(Math.random() * 2000));
@@ -31,7 +32,6 @@ async function wait(ms) {
   await new Promise((r) => setTimeout(r, ms));
 }
 
-const MOCK_DASH_PASSWORD = "dashpass";
 let dashSessionQuery = "";
 
 async function getJson(path) {
@@ -58,15 +58,7 @@ async function waitForServer(child) {
 }
 
 async function unlockPreview() {
-  const res = await fetch(`http://127.0.0.1:${PORT}/auth/unlock`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Accept: "application/json" },
-    body: JSON.stringify({ password: MOCK_DASH_PASSWORD }),
-  });
-  if (!res.ok) throw new Error("auth unlock failed: HTTP " + res.status);
-  const data = await res.json();
-  if (!data.session) throw new Error("auth unlock missing session");
-  dashSessionQuery = "dash_session=" + encodeURIComponent(data.session);
+  dashSessionQuery = await previewUnlock(PORT);
 }
 
 async function main() {
@@ -187,6 +179,47 @@ async function main() {
     assert(favRes.ok, "favorites endpoint accepts valve id");
 
     ok(`valve state exercised: ${valveBefore} -> ${valveOpen.st} -> ${valveClosed.st}`);
+
+    const sessionQs = dashSessionQuery ? "&" + dashSessionQuery : "";
+    const roomId = data.devices[0].r;
+    const bulkOff = await fetch(`http://127.0.0.1:${PORT}/lights/bulk?cmd=off&scope=room&roomId=${roomId}${sessionQs}`);
+    assert(bulkOff.ok, "room lights/bulk off succeeds");
+    const afterOff = await getJson("/data");
+    assert(afterOff.devices.filter((d) => d.r === roomId).every((d) => !d.s), "room lights are off after bulk off");
+    const bulkOn = await fetch(`http://127.0.0.1:${PORT}/lights/bulk`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({ cmd: "on", scope: "room", roomId }),
+    });
+    assert(bulkOn.ok, "room lights/bulk on succeeds");
+    const afterOn = await getJson("/data");
+    assert(afterOn.devices.filter((d) => d.r === roomId).every((d) => d.s), "room lights are on after bulk on");
+
+    const dimmer = data.devices.find((d) => d.r === roomId && d.d);
+    assert(dimmer, "room has a dimmer to snapshot");
+    const setLevel = await fetch(`http://127.0.0.1:${PORT}/cmd?id=${dimmer.i}&c=setLevel&v=37${sessionQs}`);
+    assert(setLevel.ok, "setLevel before snapshot succeeds");
+    const saveRes = await fetch(`http://127.0.0.1:${PORT}/snapshot/save`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({ scope: "room", roomId }),
+    });
+    const saveJson = await saveRes.json();
+    assert(saveRes.ok && saveJson.ok && saveJson.count > 0, "snapshot save stores the room");
+    const listed = await getJson("/data");
+    assert(listed.snapshots?.["room:" + roomId]?.count === saveJson.count, "snapshot summary is on /data");
+    await fetch(`http://127.0.0.1:${PORT}/cmd?id=${dimmer.i}&c=setLevel&v=80${sessionQs}`);
+    const restoreRes = await fetch(`http://127.0.0.1:${PORT}/snapshot/restore?scope=room&roomId=${roomId}${sessionQs}`);
+    assert(restoreRes.ok, "snapshot restore succeeds");
+    const restoredDimmer = await getJson(`/device?id=${dimmer.i}`);
+    assert(restoredDimmer.s === 1 && restoredDimmer.l === 37, "restore puts the saved level back");
+    const missingSnap = await fetch(`http://127.0.0.1:${PORT}/snapshot/restore?scope=house${sessionQs}`);
+    assert(missingSnap.status === 404, "restore without a snapshot is 404");
+
+    const syn = await fetch(`http://127.0.0.1:${PORT}/synagogue${dashSessionQuery ? "?" + dashSessionQuery : ""}`);
+    assert(syn.status === 200 || syn.status === 500, "synagogue preview answers instead of dropping the server, got HTTP " + syn.status);
+    const stillUp = await fetch(`http://127.0.0.1:${PORT}/auth/status`);
+    assert(stillUp.ok, "preview server stays up after a synagogue request");
 
     if (failures.length) {
       console.error(`\n${failures.length} verification failure(s)`);

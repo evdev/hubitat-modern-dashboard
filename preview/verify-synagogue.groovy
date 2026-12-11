@@ -28,10 +28,20 @@ class SynagogueHubStub extends Script {
         scheduleSunMs: { which, offset, date -> parentSunCalls++; null },
         synagogueScheduleNames: { [:] }
     ]
+    /**
+     * Stub value, preferring a variable the test script assigned.
+     * A Groovy script's property write lands on the binding, not on this field, so a
+     * direct field read would miss every `app.clock = ...` / `app.alertDevices = ...`.
+     */
+    private Object stubVar(String name, Object fallback) {
+        def b = getBinding()
+        if (b != null && b.hasVariable(name)) return b.getVariable(name)
+        return fallback
+    }
     // The app's own sun lookup. Six in the morning and six in the evening, New York.
     boolean sunMissing = false
     def getSunriseAndSunset(Map opts) {
-        if (sunMissing) return [sunrise: null, sunset: null]
+        if (stubVar("sunMissing", sunMissing)) return [sunrise: null, sunset: null]
         def day = opts?.date instanceof Date ? opts.date : new Date()
         def at = { int hour ->
             def cal = Calendar.getInstance(TimeZone.getTimeZone("America/New_York"))
@@ -44,7 +54,14 @@ class SynagogueHubStub extends Script {
         }
         return [sunrise: at(6), sunset: at(18)]
     }
-    long now() { return clock ? clock : System.currentTimeMillis() }
+    // Read clock through the binding. A script property write (`app.clock = ...`)
+    // lands on the binding, so reading the field here always saw 0 and now()
+    // returned the real clock. Quiet-hours and digest tests then ran at the wrong time.
+    long now() {
+        def c = stubVar("clock", clock)
+        long ms = c instanceof Number ? ((Number) c).longValue() : 0L
+        return ms ? ms : System.currentTimeMillis()
+    }
     def httpGet(Map m, Closure c) { httpLog << String.valueOf(m?.uri) }
     def unschedule(Object... args) {}
     def schedule(Object... args) {}
