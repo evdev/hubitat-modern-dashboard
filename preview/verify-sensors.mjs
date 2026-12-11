@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { buildMergedSensorCard, sensorCardFilterTypes, sensorTemperatureReading, climateSensorsByRoom } from "./merge-sensor-card.mjs";
 import { filterSensorExForType, sensorLastEventLine, sensorCardFootText, mockSensorExFooter } from "./sensor-ex-display.mjs";
+import { unlockPreview as previewUnlock } from "./preview-auth.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const PORT = String(18000 + Math.floor(Math.random() * 2000));
@@ -31,7 +32,6 @@ async function wait(ms) {
   await new Promise((r) => setTimeout(r, ms));
 }
 
-const MOCK_DASH_PASSWORD = "dashpass";
 let dashSessionQuery = "";
 
 async function getJson(path) {
@@ -58,15 +58,7 @@ async function waitForServer(child) {
 }
 
 async function unlockPreview() {
-  const res = await fetch(`http://127.0.0.1:${PORT}/auth/unlock`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Accept: "application/json" },
-    body: JSON.stringify({ password: MOCK_DASH_PASSWORD }),
-  });
-  if (!res.ok) throw new Error("auth unlock failed: HTTP " + res.status);
-  const data = await res.json();
-  if (!data.session) throw new Error("auth unlock missing session");
-  dashSessionQuery = "dash_session=" + encodeURIComponent(data.session);
+  dashSessionQuery = await previewUnlock(PORT);
 }
 
 async function main() {
