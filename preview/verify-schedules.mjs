@@ -23,10 +23,10 @@ import {
   ONCE_CATCHUP_MS,
 } from "../lib/scheduler-core.mjs";
 import { readFileSync } from "node:fs";
+import { unlockPreview as previewUnlock } from "./preview-auth.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const PORT = String(18000 + Math.floor(Math.random() * 2000));
-const MOCK_DASH_PASSWORD = "dashpass";
 let dashSessionQuery = "";
 
 function assert(cond, msg) {
@@ -75,15 +75,7 @@ async function waitForServer(child) {
 }
 
 async function unlockPreview() {
-  const res = await fetch(`http://127.0.0.1:${PORT}/auth/unlock`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Accept: "application/json" },
-    body: JSON.stringify({ password: MOCK_DASH_PASSWORD }),
-  });
-  if (!res.ok) throw new Error("auth unlock failed: HTTP " + res.status);
-  const data = await res.json();
-  if (!data.session) throw new Error("auth unlock missing session");
-  dashSessionQuery = "dash_session=" + encodeURIComponent(data.session);
+  dashSessionQuery = await previewUnlock(PORT);
 }
 
 function pad(n) {
@@ -485,7 +477,7 @@ try {
 
   // Failed GET /schedules
   {
-    const sep = dashSessionQuery ? "&" : "?";
+    const sep = dashSessionQuery ? "&" : "";
     const res = await fetch(`http://127.0.0.1:${PORT}/schedules?fail=1${sep}${dashSessionQuery}`);
     assert(res.status === 500, "failed schedules GET is 500");
     const json = await res.json();
