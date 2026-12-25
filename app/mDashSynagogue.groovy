@@ -2265,7 +2265,8 @@ def synagogueApplyStayOn(List occurrences, Map config) {
                     def laterAt = offAt[other.id + "|" + cue.controlId]
                     if (laterAt == null || (laterAt as long) < at) continue
                     held = true
-                    if (next) curr.stayOn = true
+                    // The dashboard shows this as "Back-to-back, lights stay on".
+                    if ((other.start as long) <= (curr.end as long) + gap) curr.stayOn = true
                     if ((laterAt as long) > finalAt) finalAt = laterAt as long
                 }
                 if (held) cue.suppressed = true
@@ -2324,7 +2325,8 @@ def synagogueDue(List actions, long nowMs, Map fired) {
             if (nowMs < end) due << action
             continue
         }
-        if (nowMs <= end + 30L * 60000L) {
+        // Counted from the cue when it is set to run after the end, or it would never be on time.
+        if (nowMs <= Math.max(end, at) + 30L * 60000L) {
             due << action
             continue
         }
