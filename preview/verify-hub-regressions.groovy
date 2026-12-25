@@ -297,5 +297,22 @@ check(ownOffs([["A", "09:00", 60, 30], ["B", "10:20", 25, -20], ["C", "10:50", 6
 check(ownOffs([["A", "09:00", 60, 60], ["C", "10:50", 60, 0]]) == ["C 11:50"], "a late off cue does not land in the next event")
 check(ownOffs([["A", "09:00", 60, 30], ["B", "10:05", 20, -15]]) == ["B 10:10", "A 10:30"], "an off cue that comes after every other one still runs")
 
+def heatRun = { String secondStart, int warmAt ->
+    def config = syn.synagogueDefaultConfig()
+    config.spaces = [[id: "s", name: "Main", stayOnGapMin: 45,
+        controls: [
+            [id: "h", name: "Heat", kind: "thermostat", devices: [[id: "7", name: "Heat"]], comfort: ["7": [mode: "heat", heat: 70]], setback: ["7": [mode: "heat", heat: 60]]],
+            [id: "c", name: "Lights", kind: "light", devices: [[id: "5", name: "Lights"]]]],
+        cues: [[id: "warm", controlId: "h", action: "comfort", anchor: "start", offsetMin: warmAt], [id: "cool", controlId: "h", action: "setback", anchor: "end", offsetMin: 0],
+            [id: "on", controlId: "c", action: "on", anchor: "start", offsetMin: -2], [id: "off", controlId: "c", action: "off", anchor: "end", offsetMin: 0]]]]
+    config.bookings = [["A", "09:00", 60], ["B", secondStart, 60]].collect { [id: it[0], name: it[0], date: "2026-12-24", start: it[1], minutes: it[2], spaceId: "s"] }
+    def built = syn.synagogueExpand(config, [tz: tz, now: RegHub.clock, zmanim: [:], flags: [:], sun: [:], events: [], horizon: 3])
+    def at = { String cueId -> built.actions.findAll { it.cueId == cueId && !it.suppressed }.collect { new Date(it.at as long).format("HH:mm", tz) } }
+    return [cool: at("cool"), off: at("off"), stayOn: built.occurrences.find { it.name == "A" }.stayOn]
+}
+check(heatRun("10:50", -60) == [cool: ["11:50"], off: ["10:00", "11:50"], stayOn: false], "heat that already started for the next event is not turned down, and the lights still go off")
+check(heatRun("11:30", -60) == [cool: ["10:00", "12:30"], off: ["10:00", "12:30"], stayOn: false], "heat goes down between events that are far apart")
+check(heatRun("10:30", -60) == [cool: ["11:30"], off: ["11:30"], stayOn: true], "back-to-back events hold heat and lights")
+
 if (failed) { println "${failed} hub regression check(s) failed"; System.exit(1) }
 println "hub regressions ok"
