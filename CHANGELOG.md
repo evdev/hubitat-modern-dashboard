@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.4.81
+
+- **Shabbat & holidays:** Havdalah runs and the hub leaves the holiday mode even when the calendar was reloaded during Shabbat or Yom Tov. Update mDash Shabbat and Holidays.
+
+- **Shabbat & holidays:** A test span can be run again one minute after the last one ends, instead of once in four days. The app page says when the next one can run. Update mDash Shabbat and Holidays.
+
+- **Synagogue:** A short event inside a longer one in the same space no longer turns the lights off. They go off when the longer one ends. Update mDash Synagogue.
+
+- **Scheduler:** A schedule that is created, turned on, or moved just after its time waits for its next time instead of running within minutes. A run the hub missed is still caught up. Update Modern Dashboard.
+
+- **Scheduler:** Importing a Simple Automation Rule again after editing it here replaces it instead of adding a second copy. Update Modern Dashboard.
+
+- **Lights:** Turning a second room on or off no longer leaves some of the first room's lights unchanged. Restoring a snapshot keeps a warm bulb at its own color temperature. Update Modern Dashboard.
+
+- **Dashboard:** When the hub fails to read a dashboard file, the browser tries again on the next load instead of keeping the missing-file message until the next version. Update Modern Dashboard.
+
+- **Dashboard password:** If you use the optional password, each device asks for it once after this update. After five wrong passwords, each further try waits 30 seconds. Update Modern Dashboard.
+
 ## 0.4.80
 
 - **Thermostats:** Hubitat's built-in Ecobee driver has its own picker, so those thermostats can be selected with the other thermostats. Update Modern Dashboard.

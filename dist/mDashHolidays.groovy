@@ -36,6 +36,8 @@ def mainPage() {
             input "btnHolidayRefresh", "button", title: "Refresh calendar"
             input "btnHolidayPause", "button", title: state?.config?.settings?.paused == true ? "Resume" : "Pause"
             input "btnHolidayTest", "button", title: "Run a test span"
+            def testWait = holidayTestWaitText()
+            if (testWait) paragraph "<small>${testWait}</small>"
             paragraph "<small>The test span starts in 2 minutes and lasts 10 minutes. It uses the Shabbat start and end actions and the real hub modes. Reboot during it to check the 60-second delay and the two-hour replay.</small>"
             paragraph "<small>Times come from <a href=\"https://www.hebcal.com\" target=\"_blank\">HebCal</a>. If Shabbat and Holiday Scheduler is also installed, turn off its mode switching so the hub is not switched twice. Rule Machine and motion rules should be limited to non-holiday modes.</small>"
         }
@@ -119,11 +121,31 @@ def holidayTogglePause() {
     holidayTellParentPause()
 }
 
+// One test at a time, and a minute of quiet after it ends. Back-to-back tests would send
+// every device its commands again while a Z-Wave network is still working through the last ones.
+def holidayTestReadyAt() {
+    try { return (state?.runtime?.testReadyAt ?: 0L) as long } catch (e) { return 0L }
+}
+
+def holidayTestWaitText() {
+    long readyAt = holidayTestReadyAt()
+    if (now() >= readyAt) return ""
+    return "A test is waiting, running, or just finished. You can run another after ${holidayWhen(readyAt + 59999L)}.".toString()
+}
+
 def holidayStartTestSpan() {
     holidayEnsureState()
+    def wait = holidayTestWaitText()
+    if (wait) {
+        log.info "mDash Holidays: test span not started. ${wait}"
+        return
+    }
     long start = now() + 2 * 60 * 1000
     def rt = state.runtime instanceof Map ? new LinkedHashMap(state.runtime) : [:]
     rt.testSpan = [id: "test", start: start, end: start + 10 * 60 * 1000]
+    rt.testReadyAt = start + 11 * 60 * 1000
+    // Every test uses the same action ids. Forget the last test, or this one looks already done.
+    if (rt.doneIds instanceof Map) rt.doneIds = rt.doneIds.findAll { id, ts -> !id.toString().startsWith("test|") }
     state.runtime = rt
     holidayArm()
     log.info "mDash Holidays: test span armed for 2 minutes from now"
@@ -839,8 +861,12 @@ def holidayFetch(boolean force) {
     def s = state.config.settings
     def hav = s.havdalah ?: [:]
     Calendar cal = Calendar.getInstance(tz ?: TimeZone.getDefault())
+    cal.setTimeInMillis(now())
+    // Start a week back. A reload during Shabbat or Yom Tov must still see the candle
+    // lighting that began it, or the span disappears and havdalah never runs.
+    cal.add(Calendar.DATE, -7)
     String start = String.format("%04d-%02d-%02d", cal.get(Calendar.YEAR), cal.get(Calendar.MONTH) + 1, cal.get(Calendar.DATE))
-    cal.add(Calendar.DATE, 400)
+    cal.add(Calendar.DATE, 407)
     String end = String.format("%04d-%02d-%02d", cal.get(Calendar.YEAR), cal.get(Calendar.MONTH) + 1, cal.get(Calendar.DATE))
     String geo = holidayCoordsUsable(lat, lon, place.tz?.toString()) ? "geo=pos&latitude=${lat}&longitude=${lon}&tzid=${tz.getID()}" : "geo=zip&zip=${zip}"
     String havMinutes = holidaySettingText(hav.minutes, "42")
