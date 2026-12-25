@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.82
+
+- **Synagogue:** Lights stay on after a service only when a later event in the same space will turn them off. If the next event does not control the lights, they go off when the current one ends. Back-to-back services still keep them on. Update mDash Synagogue.
+
 ## 0.4.81
 
 - **Shabbat & holidays:** Havdalah runs and the hub leaves the holiday mode even when the calendar was reloaded during Shabbat or Yom Tov. Update mDash Shabbat and Holidays.
