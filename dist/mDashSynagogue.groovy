@@ -2242,19 +2242,36 @@ def synagogueApplyStayOn(List occurrences, Map config) {
         list.sort { a, b -> (a.start as long) <=> (b.start as long) }
         long gap = (gapOf[spaceId] ?: 45) as long
         gap = gap * 60000L
-        // Hold an off cue only when an event that ends later will turn the same control off itself.
-        // That event may be back-to-back or already running. The last one in a chain has nothing
-        // after it, so its off cue always runs and the room never stays on for good.
-        for (curr in list) {
+        // Hold an off cue only when an event that ends later will turn the same control off, itself
+        // or through the event that holds its own off cue. offAt is when that finally happens.
+        // Events are taken from the last to end, so every later one is already settled. The last
+        // off cue in a chain always runs, so the room never stays on for good.
+        def offAt = [:]
+        for (curr in list.sort(false) { a, b -> (b.end as long) <=> (a.end as long) }) {
             for (cue in curr.cues) {
                 if (cue.offLike != true || cue.anchor != "end") continue
-                boolean laterOff = list.any { other ->
-                    (other.end as long) > (curr.end as long) && (other.start as long) <= (curr.end as long) + gap &&
-                        other.cues.any { it.offLike == true && it.anchor == "end" && it.controlId == cue.controlId && (it.at as long) >= (cue.at as long) }
+                long at = cue.at as long
+                // An event counts as next if it starts within the gap, or before this off cue would run.
+                long reach = Math.max((curr.end as long) + gap, at)
+                long finalAt = at
+                boolean held = false
+                for (other in list) {
+                    if ((other.end as long) <= (curr.end as long)) continue
+                    boolean next = (other.start as long) <= reach
+                    // Heating for a later event can start well before the event does. An off cue
+                    // that runs after that would undo it, and the room would be cold.
+                    boolean begun = other.cues.any { it.offLike != true && it.anchor != "end" && it.controlId == cue.controlId && (it.at as long) <= at }
+                    if (!next && !begun) continue
+                    def laterAt = offAt[other.id + "|" + cue.controlId]
+                    if (laterAt == null || (laterAt as long) < at) continue
+                    held = true
+                    // The dashboard shows this as "Back-to-back, lights stay on".
+                    if ((other.start as long) <= (curr.end as long) + gap) curr.stayOn = true
+                    if ((laterAt as long) > finalAt) finalAt = laterAt as long
                 }
-                if (!laterOff) continue
-                cue.suppressed = true
-                curr.stayOn = true
+                if (held) cue.suppressed = true
+                def key = curr.id + "|" + cue.controlId
+                if (offAt[key] == null || (offAt[key] as long) < finalAt) offAt[key] = finalAt
             }
         }
     }
@@ -2308,7 +2325,8 @@ def synagogueDue(List actions, long nowMs, Map fired) {
             if (nowMs < end) due << action
             continue
         }
-        if (nowMs <= end + 30L * 60000L) {
+        // Counted from the cue when it is set to run after the end, or it would never be on time.
+        if (nowMs <= Math.max(end, at) + 30L * 60000L) {
             due << action
             continue
         }

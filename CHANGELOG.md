@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.83
+
+- **Synagogue:** Heat that has already come on for the next service is no longer turned back down when the current service ends. Update mDash Synagogue.
+
+- **Synagogue:** When services in one space turn the lights off at different times after they end, an earlier one no longer turns them off during a later one. Update mDash Synagogue.
+
 ## 0.4.82
 
 - **Synagogue:** Lights stay on after a service only when a later event in the same space will turn them off. If the next event does not control the lights, they go off when the current one ends. Back-to-back services still keep them on. Update mDash Synagogue.
