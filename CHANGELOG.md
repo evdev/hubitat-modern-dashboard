@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.84
+
+- **Order:** Lights and other devices with a number in their name are listed by that number: Track 1, Track 2, Track 10. This includes choosing devices for a schedule. An order you arranged yourself, such as Favorites, does not change. Update Modern Dashboard.
+
+- **Side menu:** Fans keeps its place after you reorder the menu. Update Modern Dashboard.
+
 ## 0.4.83
 
 - **Synagogue:** Heat that has already come on for the next service is no longer turned back down when the current service ends. Update mDash Synagogue.
