@@ -2256,16 +2256,19 @@ def synagogueApplyStayOn(List occurrences, Map config) {
                 long finalAt = at
                 boolean held = false
                 for (other in list) {
-                    if ((other.end as long) <= (curr.end as long) || (other.start as long) > reach) continue
+                    if ((other.end as long) <= (curr.end as long)) continue
+                    boolean next = (other.start as long) <= reach
+                    // Heating for a later event can start well before the event does. An off cue
+                    // that runs after that would undo it, and the room would be cold.
+                    boolean begun = other.cues.any { it.offLike != true && it.anchor != "end" && it.controlId == cue.controlId && (it.at as long) <= at }
+                    if (!next && !begun) continue
                     def laterAt = offAt[other.id + "|" + cue.controlId]
                     if (laterAt == null || (laterAt as long) < at) continue
                     held = true
+                    if (next) curr.stayOn = true
                     if ((laterAt as long) > finalAt) finalAt = laterAt as long
                 }
-                if (held) {
-                    cue.suppressed = true
-                    curr.stayOn = true
-                }
+                if (held) cue.suppressed = true
                 def key = curr.id + "|" + cue.controlId
                 if (offAt[key] == null || (offAt[key] as long) < finalAt) offAt[key] = finalAt
             }
