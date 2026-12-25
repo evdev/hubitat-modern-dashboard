@@ -32,6 +32,7 @@
     "verify:blob-crossrefs": "node preview/verify-blob-crossrefs.mjs",
     "verify:post3-boot": "node preview/verify-post3-boot.mjs",
     "verify:auth": "node preview/verify-dash-auth.mjs",
+    "verify:hub-regressions": "groovy preview/verify-hub-regressions.groovy",
     "verify:triggers": "node preview/verify-trigger-actions.mjs",
     "verify:pwa": "node preview/verify-pwa-install.mjs"
   },

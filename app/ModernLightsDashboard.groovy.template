@@ -3501,45 +3501,51 @@ def renderIndex() {
     renderNoStore("text/html", html, 200)
 }
 
+// A failed file read can be brief. Without no-store the browser would keep this stand-in
+// for a year, and the dashboard would stay broken on that device until the next version.
+def renderMissingAsset(String contentType, String body) {
+    renderNoStore(contentType, body, 200)
+}
+
 def renderCss() {
     def css = readLocalAsset(assetCssFile())
-    if (!css) { css = "/* upload mld-app.css to File Manager */" }
+    if (!css) return renderMissingAsset("text/css", "/* upload mld-app.css to File Manager */")
     renderVersionedAsset("text/css", css)
 }
 
 def renderCssPost() {
     def css = readLocalAsset(assetCssPostFile())
-    if (!css) { css = "/* upload mld-app-post.css to File Manager */" }
+    if (!css) return renderMissingAsset("text/css", "/* upload mld-app-post.css to File Manager */")
     renderVersionedAsset("text/css", css)
 }
 
 def renderJs() {
     def js = readLocalAsset(assetJsFile())
-    if (!js) { js = "document.body.innerHTML='<p>Upload mld-app.js to File Manager</p>';" }
+    if (!js) return renderMissingAsset("application/javascript", "document.body.innerHTML='<p>Upload mld-app.js to File Manager</p>';")
     renderVersionedAsset("application/javascript", js)
 }
 
 def renderJsCore() {
     def js = readLocalAsset(assetJsCoreFile())
-    if (!js) { js = "console.warn('Upload mld-app-core.js to File Manager');" }
+    if (!js) return renderMissingAsset("application/javascript", "console.warn('Upload mld-app-core.js to File Manager');")
     renderVersionedAsset("application/javascript", js)
 }
 
 def renderJsPost() {
     def js = readLocalAsset(assetJsPostFile())
-    if (!js) { js = "console.warn('Upload mld-app-post.js to File Manager');" }
+    if (!js) return renderMissingAsset("application/javascript", "console.warn('Upload mld-app-post.js to File Manager');")
     renderVersionedAsset("application/javascript", js)
 }
 
 def renderJsPost2() {
     def js = readLocalAsset(assetJsPost2File())
-    if (!js) { js = "console.warn('Upload mld-app-post2.js to File Manager');" }
+    if (!js) return renderMissingAsset("application/javascript", "console.warn('Upload mld-app-post2.js to File Manager');")
     renderVersionedAsset("application/javascript", js)
 }
 
 def renderJsPost3() {
     def js = readLocalAsset(assetJsPost3File())
-    if (!js) { js = "console.warn('Upload mld-app-post3.js to File Manager');" }
+    if (!js) return renderMissingAsset("application/javascript", "console.warn('Upload mld-app-post3.js to File Manager');")
     renderVersionedAsset("application/javascript", js)
 }
 
@@ -5886,23 +5892,35 @@ def buildRestoreDeviceStep(dev, snap) {
     return [id: dev.id, cmds: filtered, snap: snapCopy]
 }
 
-def enqueueLightCommandJob(kind, steps, meta) {
+// Steps an earlier command has not reached yet. The new command replaces them only for
+// the lights it covers, so turning off a second room does not strand the first.
+def pendingLightSteps(job, scopeIds) {
+    if (!(job?.steps instanceof List)) return []
+    def covered = new HashSet((scopeIds ?: []).collect { it.toString() })
+    return job.steps.drop((job.index ?: 0) as Integer).findAll { !covered.contains(it?.id?.toString()) }
+}
+
+def enqueueLightCommandJob(kind, newSteps, meta, scopeIds) {
+    def prior = parseLightCommandJob()
+    def pending = pendingLightSteps(prior, scopeIds)
     clearLightCommandJob()
-    if (!steps || steps.isEmpty()) {
+    def added = newSteps ?: []
+    def steps = pending + added
+    if (steps.isEmpty()) {
         return [ok: true, async: false, total: 0]
     }
     def job = [
         kind: kind,
         index: 0,
         total: steps.size(),
-        failed: 0,
+        failed: pending ? (prior.failed ?: 0) : 0,
         steps: steps
     ]
     if (meta) job.putAll(meta)
     saveLightCommandJob(job)
     logDbg("async light job — ${kind ?: 'bulk'} ${steps.size()} steps")
     lightCommandNextStep()
-    return [ok: true, async: true, total: steps.size()]
+    return [ok: true, async: !added.isEmpty(), total: added.size()]
 }
 
 def lightCommandNextStep() {
@@ -5929,7 +5947,9 @@ def lightCommandNextStep() {
             def v = pair.size() > 1 ? pair[1] : null
             if (shouldSkipLightCmd(dev, c, v, snap)) continue
             try {
-                runLightCmd(dev, c, v)
+                // A saved color temperature came from this bulb, so it is not held to the slider's range.
+                if (snap && c == "setCT" && v != null) dev.setColorTemperature(v.toInteger())
+                else runLightCmd(dev, c, v)
             } catch (e) {
                 job.failed = (job.failed ?: 0) + 1
                 logCmdFailure(dev, c, v, e.message ?: e.toString())
@@ -6036,7 +6056,7 @@ def snapshotRestoreFromParams(body) {
     def deviceIds = snap.deviceIds ?: []
     def devicesMap = snap.devices ?: [:]
     def steps = buildRestoreSteps(devicesMap, deviceIds)
-    def result = enqueueLightCommandJob("restore", steps, [scope: key])
+    def result = enqueueLightCommandJob("restore", steps, [scope: key], deviceIds)
     return renderAsyncEnqueueResult(result, [scope: key])
 }
 
@@ -6081,7 +6101,7 @@ def lightsBulkFromParams(body) {
     }
     def scopeDevices = lightsInScope(parsed.scope, parsed.roomId)
     def steps = buildBulkSteps(cmd, scopeDevices)
-    def result = enqueueLightCommandJob("bulk", steps, [scope: parsed.scope, cmd: cmd, roomId: parsed.roomId])
+    def result = enqueueLightCommandJob("bulk", steps, [scope: parsed.scope, cmd: cmd, roomId: parsed.roomId], scopeDevices.collect { it.id })
     return renderAsyncEnqueueResult(result, [cmd: cmd, scope: parsed.scope])
 }
 
@@ -8608,6 +8628,7 @@ def syncDashPasswordEpoch() {
     if (state.dashPwFp != fp) {
         state.dashPwFp = fp
         state.dashSessionsJson = "{}"
+        clearPasswordFailures()
     }
 }
 
@@ -8616,6 +8637,8 @@ def pruneDashSessionsMap(map, long nowMs) {
     map?.each { k, v ->
         try {
             long exp = (v instanceof Number) ? v.longValue() : v.toString().toLong()
+            // Sessions from older versions were a time and a counter, which can be guessed.
+            if (k?.toString() ==~ /ds-\d+-\d+/) return
             if (k && exp > nowMs) out[k.toString()] = exp
         } catch (e) {}
     }
@@ -8623,16 +8646,7 @@ def pruneDashSessionsMap(map, long nowMs) {
 }
 
 def newDashSessionToken() {
-    long seq = 0L
-    try {
-        if (state.dashSessionSeq != null) seq = state.dashSessionSeq.toString().toLong()
-    } catch (e) {
-        seq = 0L
-    }
-    seq = seq + 1L
-    if (seq > 2000000000L) seq = 1L
-    state.dashSessionSeq = seq
-    return "ds-" + now().toString() + "-" + seq.toString()
+    return "ds-" + UUID.randomUUID().toString()
 }
 
 def issueDashboardSession() {
@@ -8726,6 +8740,36 @@ def authStatus() {
     renderJsonNoStore('{"required":' + (dashboardPasswordRequired() ? "true" : "false") + '}', 200)
 }
 
+// After five wrong passwords in a row, each further try waits 30 seconds. A try made during
+// the wait is not checked and does not extend it. Fifteen quiet minutes start the count again.
+def passwordWaitSeconds() {
+    long until = 0L
+    try { until = (state.dashPwBlockedUntil ?: 0L) as long } catch (e) { until = 0L }
+    long left = until - now()
+    return left > 0L ? (long) Math.ceil(Math.min(left, 30000L) / 1000.0d) : 0L
+}
+
+def notePasswordFailure() {
+    long nowMs = now()
+    int fails = 0
+    long last = 0L
+    try {
+        fails = (state.dashPwFails ?: 0) as Integer
+        last = (state.dashPwFailAt ?: 0L) as long
+    } catch (e) { fails = 0 }
+    if (nowMs - last > 900000L) fails = 0
+    fails++
+    state.dashPwFails = fails
+    state.dashPwFailAt = nowMs
+    if (fails >= 5) state.dashPwBlockedUntil = nowMs + 30000L
+}
+
+def clearPasswordFailures() {
+    state.remove("dashPwFails")
+    state.remove("dashPwFailAt")
+    state.remove("dashPwBlockedUntil")
+}
+
 def authUnlock() {
     try {
         def body = request?.JSON
@@ -8743,11 +8787,17 @@ def authUnlock() {
             log.warn "Modern Dashboard: auth failed — password not configured"
             return renderJsonNoStore( '{"ok":false,"error":"password not configured"}', 400)
         }
+        long waitSec = passwordWaitSeconds()
+        if (waitSec > 0L) {
+            return renderJsonNoStore('{"ok":false,"error":' + jsonStr("Too many wrong passwords. Try again in ${waitSec} seconds.") + '}', 429)
+        }
         def provided = body?.password?.toString() ?: params?.password?.toString() ?: ""
         if (!provided.trim() || !pinsMatch(expected, provided.trim())) {
             log.warn "Modern Dashboard: auth failed — wrong password"
+            notePasswordFailure()
             return renderJsonNoStore( '{"ok":false,"error":"wrong password"}', 403)
         }
+        clearPasswordFailures()
         def issued = issueDashboardSession()
         def out = new StringBuilder()
         out << '{"ok":true,"session":' << jsonStr(issued.session)
@@ -10862,11 +10912,13 @@ def schedImportApplyOk(okRows) {
             if (deviceErr) throw new RuntimeException(deviceErr.toString())
             def key = s.importKey?.toString()
             def priorLastFired = null
+            def replaced = null
             if (key) {
                 def removeIds = []
                 map.each { k, v ->
                     if (v?.importKey?.toString() == key) {
                         if (priorLastFired == null && v?.lastFired != null) priorLastFired = v.lastFired
+                        if (replaced == null) replaced = v
                         removeIds << k
                     }
                 }
@@ -10875,6 +10927,7 @@ def schedImportApplyOk(okRows) {
             def id = scheduleNewId()
             s.id = id
             if (priorLastFired != null) s.lastFired = priorLastFired
+            scheduleStampActive(s, replaced)
             map[id] = s
             count++
         }
@@ -11436,6 +11489,8 @@ def armEnabledSchedule(id, s, long nowMs, result) {
         } else if (kind == "once") {
             def atMs = scheduleOnceToMs(tr?.at)
             def how = onceScheduleDisposition(atMs, nowMs)
+            // It was turned on after its time, so there is no missed run to catch up.
+            if (how == "catchup" && (atMs as long) <= scheduleActiveFromMs(s)) how = "drop"
             if (how == "schedule") {
                 runOnce(new Date(atMs as long), "scheduledJobHandler", scheduleJobOptions(id))
                 result.registered++
@@ -11518,6 +11573,19 @@ def schedulerSunRetry(data) {
 
 def scheduleOnceCatchUpMs() {
     return 10L * 60L * 1000L
+}
+
+// When this schedule last started waiting for its time: created, turned on, or given a new
+// trigger. Catch-up ignores times before this. Schedules saved by older versions have none.
+def scheduleActiveFromMs(s) {
+    try { return s?.activeFrom == null ? 0L : (s.activeFrom as long) } catch (e) { return 0L }
+}
+
+// Any other edit keeps the earlier moment, so saving a name does not drop a late run.
+def scheduleStampActive(s, existing) {
+    boolean same = existing instanceof Map && existing.enabled == true && s.enabled == true && existing.trigger == s.trigger
+    if (!same) s.activeFrom = now()
+    else if (existing.activeFrom != null) s.activeFrom = existing.activeFrom
 }
 
 // "schedule" (future), "catchup" (up to 10 minutes late), "drop", or "invalid".
@@ -12276,7 +12344,7 @@ def cleanupSchedules() {
                 if (recent == null) recent = scheduleRecentSunMs(s, now as long)
                 long last = 0L
                 try { if (s.lastFired != null) last = s.lastFired as long } catch (e) {}
-                if (recent != null && last < (recent as long)) clockCatchUp << id.toString()
+                if (recent != null && last < (recent as long) && scheduleActiveFromMs(s) < (recent as long)) clockCatchUp << id.toString()
             }
             continue
         }
@@ -12574,7 +12642,10 @@ def schedulesStageOne(Map map, Map s) {
     s.id = id
     def existing = map[id]
     if (existing && existing.lastFired != null) s.lastFired = existing.lastFired
+    // The editor does not send this. Without it, importing the rule again adds a second copy.
+    if (existing?.importKey && !s.importKey) s.importKey = existing.importKey
     if (existing && existing.lastResult instanceof Map) s.lastResult = existing.lastResult
+    scheduleStampActive(s, existing)
     map[id] = s
     def cycleErr = schedulesModeCycleError(map)
     if (cycleErr) {
@@ -13210,6 +13281,7 @@ def schedulesToggle() {
     }
     def priorJson = state.schedulesJson
     s.enabled = (s.enabled != true)
+    if (s.enabled == true) s.activeFrom = now()
     map[id] = s
     def cycleErr = schedulesModeCycleError(map)
     if (cycleErr) {
