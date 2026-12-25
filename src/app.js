@@ -15222,7 +15222,7 @@
         body: JSON.stringify({ password }),
       });
       let result = await parseUnlockResponse(r);
-      if (result.ok || result.error === "wrong password") return result;
+      if (result.ok || result.error === "wrong password" || r.status === 429) return result;
       const sep = postUrl.includes("?") ? "&" : "?";
       r = await fetchWithTimeout(postUrl + sep + "password=" + encodeURIComponent(password), {
         cache: "no-store",

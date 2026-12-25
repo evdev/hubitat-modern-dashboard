@@ -124,6 +124,8 @@ def holidayStartTestSpan() {
     long start = now() + 2 * 60 * 1000
     def rt = state.runtime instanceof Map ? new LinkedHashMap(state.runtime) : [:]
     rt.testSpan = [id: "test", start: start, end: start + 10 * 60 * 1000]
+    // Every test uses the same action ids. Forget the last test, or this one looks already done.
+    if (rt.doneIds instanceof Map) rt.doneIds = rt.doneIds.findAll { id, ts -> !id.toString().startsWith("test|") }
     state.runtime = rt
     holidayArm()
     log.info "mDash Holidays: test span armed for 2 minutes from now"
