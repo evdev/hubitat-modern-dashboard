@@ -1129,7 +1129,7 @@ function deviceTruncatedName(dev, roomName) {
 
 function compareDevicesInRoom(a, b, roomName) {
   return String(deviceTruncatedName(a, roomName))
-    .localeCompare(String(deviceTruncatedName(b, roomName)), undefined, { sensitivity: "base" });
+    .localeCompare(String(deviceTruncatedName(b, roomName)), undefined, { sensitivity: "base", numeric: true });
 }
 
 function sortDevicesInRoom(devs, roomName) {

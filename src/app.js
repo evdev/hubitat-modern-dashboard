@@ -1986,7 +1986,7 @@
       const labelB = postCall("roomLabel", b.r) || String(b.r ?? "");
       const ra = labelA.localeCompare(labelB);
       if (ra !== 0) return ra;
-      return String(a.n || "").localeCompare(String(b.n || ""), undefined, { sensitivity: "base" });
+      return String(a.n || "").localeCompare(String(b.n || ""), undefined, { sensitivity: "base", numeric: true });
     });
   }
 
@@ -7347,7 +7347,7 @@
   function compareByRoomThenFullName(a, b) {
     const ra = roomLabel(a.r).localeCompare(roomLabel(b.r), undefined, { sensitivity: "base" });
     if (ra !== 0) return ra;
-    return String(a.n || "").localeCompare(String(b.n || ""), undefined, { sensitivity: "base" });
+    return String(a.n || "").localeCompare(String(b.n || ""), undefined, { sensitivity: "base", numeric: true });
   }
 
   function sortByRoomThenFullName(devs) {
@@ -16944,7 +16944,7 @@
     out.sort((a, b) => {
       const ta = sensorTypeOrder(a.t) - sensorTypeOrder(b.t);
       if (ta !== 0) return ta;
-      return String(a.n || "").localeCompare(String(b.n || ""), undefined, { sensitivity: "base" });
+      return String(a.n || "").localeCompare(String(b.n || ""), undefined, { sensitivity: "base", numeric: true });
     });
     return out;
   }
@@ -19485,7 +19485,7 @@
 
     const selectedIds = new Set((schedDraft.action.states || []).map((s) => String(s.id)));
     const byRoom = new Map();
-    for (const d of devList) {
+    for (const d of sortByRoomThenFullName(devList)) {
       const rid = d.r == null ? "none" : String(d.r);
       if (!byRoom.has(rid)) byRoom.set(rid, []);
       byRoom.get(rid).push(d);
@@ -19790,7 +19790,7 @@
 
     const selectedIds = new Set((schedDraft.action.states || []).map((s) => String(s.id)));
     const byRoom = new Map();
-    for (const d of devices) {
+    for (const d of sortByRoomThenFullName(devices)) {
       const rid = d.r == null ? "none" : String(d.r);
       if (!byRoom.has(rid)) byRoom.set(rid, []);
       byRoom.get(rid).push(d);
