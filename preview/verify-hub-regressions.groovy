@@ -297,13 +297,13 @@ check(ownOffs([["A", "09:00", 60, 30], ["B", "10:20", 25, -20], ["C", "10:50", 6
 check(ownOffs([["A", "09:00", 60, 60], ["C", "10:50", 60, 0]]) == ["C 11:50"], "a late off cue does not land in the next event")
 check(ownOffs([["A", "09:00", 60, 30], ["B", "10:05", 20, -15]]) == ["B 10:10", "A 10:30"], "an off cue that comes after every other one still runs")
 
-def heatRun = { String secondStart, int warmAt ->
+def heatRun = { String secondStart, int warmAt, int coolAt = 0 ->
     def config = syn.synagogueDefaultConfig()
     config.spaces = [[id: "s", name: "Main", stayOnGapMin: 45,
         controls: [
             [id: "h", name: "Heat", kind: "thermostat", devices: [[id: "7", name: "Heat"]], comfort: ["7": [mode: "heat", heat: 70]], setback: ["7": [mode: "heat", heat: 60]]],
             [id: "c", name: "Lights", kind: "light", devices: [[id: "5", name: "Lights"]]]],
-        cues: [[id: "warm", controlId: "h", action: "comfort", anchor: "start", offsetMin: warmAt], [id: "cool", controlId: "h", action: "setback", anchor: "end", offsetMin: 0],
+        cues: [[id: "warm", controlId: "h", action: "comfort", anchor: "start", offsetMin: warmAt], [id: "cool", controlId: "h", action: "setback", anchor: "end", offsetMin: coolAt],
             [id: "on", controlId: "c", action: "on", anchor: "start", offsetMin: -2], [id: "off", controlId: "c", action: "off", anchor: "end", offsetMin: 0]]]]
     config.bookings = [["A", "09:00", 60], ["B", secondStart, 60]].collect { [id: it[0], name: it[0], date: "2026-12-24", start: it[1], minutes: it[2], spaceId: "s"] }
     def built = syn.synagogueExpand(config, [tz: tz, now: RegHub.clock, zmanim: [:], flags: [:], sun: [:], events: [], horizon: 3])
@@ -313,6 +313,12 @@ def heatRun = { String secondStart, int warmAt ->
 check(heatRun("10:50", -60) == [cool: ["11:50"], off: ["10:00", "11:50"], stayOn: false], "heat that already started for the next event is not turned down, and the lights still go off")
 check(heatRun("11:30", -60) == [cool: ["10:00", "12:30"], off: ["10:00", "12:30"], stayOn: false], "heat goes down between events that are far apart")
 check(heatRun("10:30", -60) == [cool: ["11:30"], off: ["11:30"], stayOn: true], "back-to-back events hold heat and lights")
+
+check(heatRun("10:50", -10, 60) == [cool: ["12:50"], off: ["10:00", "11:50"], stayOn: false], "a held setback does not say the lights stay on")
+def lateOff = [[id: "o|off|end", at: ms("2026-12-24 11:00"), occId: "o", occEnd: ms("2026-12-24 10:00"), anchor: "end", unlock: false, suppressed: false]]
+check(syn.synagogueDue(lateOff, ms("2026-12-24 10:59"), [:]) == [], "an off cue an hour after the end waits for its time")
+check(syn.synagogueDue(lateOff, ms("2026-12-24 11:00") + 1000L, [:]).size() == 1, "an off cue an hour after the end runs even when the event has no start cue")
+check(syn.synagogueDue(lateOff, ms("2026-12-24 11:31"), [:]) == [], "it is still dropped when the hub is more than 30 minutes late")
 
 if (failed) { println "${failed} hub regression check(s) failed"; System.exit(1) }
 println "hub regressions ok"
