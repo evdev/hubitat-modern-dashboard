@@ -2242,29 +2242,19 @@ def synagogueApplyStayOn(List occurrences, Map config) {
         list.sort { a, b -> (a.start as long) <=> (b.start as long) }
         long gap = (gapOf[spaceId] ?: 45) as long
         gap = gap * 60000L
-        for (int i = 0; i < list.size() - 1; i++) {
-            def curr = list[i]
-            def next = list[i + 1]
-            // A next event that ends first cannot turn the room off later, so it does not hold this one's off cue.
-            if ((next.start as long) <= (curr.end as long) + gap && (next.start as long) > (curr.start as long) && (next.end as long) > (curr.end as long)) {
-                curr.stayOn = true
-                for (cue in curr.cues) {
-                    if (cue.offLike == true && cue.anchor == "end") cue.suppressed = true
-                }
-            }
-        }
-        // A short event inside a longer one must not turn off what the longer one is still using.
-        // The longer one has to turn the same control off itself, or the control would stay on.
+        // Hold an off cue only when an event that ends later will turn the same control off itself.
+        // That event may be back-to-back or already running. The last one in a chain has nothing
+        // after it, so its off cue always runs and the room never stays on for good.
         for (curr in list) {
-            for (other in list) {
-                if (other.is(curr) || (other.end as long) <= (curr.end as long) || (other.start as long) > (curr.end as long) + gap) continue
-                for (cue in curr.cues) {
-                    if (cue.offLike != true || cue.anchor != "end" || cue.suppressed == true) continue
-                    boolean laterOff = other.cues.any { it.offLike == true && it.anchor == "end" && it.controlId == cue.controlId }
-                    if (!laterOff) continue
-                    cue.suppressed = true
-                    curr.stayOn = true
+            for (cue in curr.cues) {
+                if (cue.offLike != true || cue.anchor != "end") continue
+                boolean laterOff = list.any { other ->
+                    (other.end as long) > (curr.end as long) && (other.start as long) <= (curr.end as long) + gap &&
+                        other.cues.any { it.offLike == true && it.anchor == "end" && it.controlId == cue.controlId && (it.at as long) >= (cue.at as long) }
                 }
+                if (!laterOff) continue
+                cue.suppressed = true
+                curr.stayOn = true
             }
         }
     }
