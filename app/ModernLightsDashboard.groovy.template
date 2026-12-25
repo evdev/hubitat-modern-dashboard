@@ -5886,23 +5886,35 @@ def buildRestoreDeviceStep(dev, snap) {
     return [id: dev.id, cmds: filtered, snap: snapCopy]
 }
 
-def enqueueLightCommandJob(kind, steps, meta) {
+// Steps an earlier command has not reached yet. The new command replaces them only for
+// the lights it covers, so turning off a second room does not strand the first.
+def pendingLightSteps(job, scopeIds) {
+    if (!(job?.steps instanceof List)) return []
+    def covered = new HashSet((scopeIds ?: []).collect { it.toString() })
+    return job.steps.drop((job.index ?: 0) as Integer).findAll { !covered.contains(it?.id?.toString()) }
+}
+
+def enqueueLightCommandJob(kind, newSteps, meta, scopeIds) {
+    def prior = parseLightCommandJob()
+    def pending = pendingLightSteps(prior, scopeIds)
     clearLightCommandJob()
-    if (!steps || steps.isEmpty()) {
+    def added = newSteps ?: []
+    def steps = pending + added
+    if (steps.isEmpty()) {
         return [ok: true, async: false, total: 0]
     }
     def job = [
         kind: kind,
         index: 0,
         total: steps.size(),
-        failed: 0,
+        failed: pending ? (prior.failed ?: 0) : 0,
         steps: steps
     ]
     if (meta) job.putAll(meta)
     saveLightCommandJob(job)
     logDbg("async light job — ${kind ?: 'bulk'} ${steps.size()} steps")
     lightCommandNextStep()
-    return [ok: true, async: true, total: steps.size()]
+    return [ok: true, async: !added.isEmpty(), total: added.size()]
 }
 
 def lightCommandNextStep() {
@@ -6036,7 +6048,7 @@ def snapshotRestoreFromParams(body) {
     def deviceIds = snap.deviceIds ?: []
     def devicesMap = snap.devices ?: [:]
     def steps = buildRestoreSteps(devicesMap, deviceIds)
-    def result = enqueueLightCommandJob("restore", steps, [scope: key])
+    def result = enqueueLightCommandJob("restore", steps, [scope: key], deviceIds)
     return renderAsyncEnqueueResult(result, [scope: key])
 }
 
@@ -6081,7 +6093,7 @@ def lightsBulkFromParams(body) {
     }
     def scopeDevices = lightsInScope(parsed.scope, parsed.roomId)
     def steps = buildBulkSteps(cmd, scopeDevices)
-    def result = enqueueLightCommandJob("bulk", steps, [scope: parsed.scope, cmd: cmd, roomId: parsed.roomId])
+    def result = enqueueLightCommandJob("bulk", steps, [scope: parsed.scope, cmd: cmd, roomId: parsed.roomId], scopeDevices.collect { it.id })
     return renderAsyncEnqueueResult(result, [cmd: cmd, scope: parsed.scope])
 }
 
@@ -10862,11 +10874,13 @@ def schedImportApplyOk(okRows) {
             if (deviceErr) throw new RuntimeException(deviceErr.toString())
             def key = s.importKey?.toString()
             def priorLastFired = null
+            def replaced = null
             if (key) {
                 def removeIds = []
                 map.each { k, v ->
                     if (v?.importKey?.toString() == key) {
                         if (priorLastFired == null && v?.lastFired != null) priorLastFired = v.lastFired
+                        if (replaced == null) replaced = v
                         removeIds << k
                     }
                 }
@@ -10875,6 +10889,7 @@ def schedImportApplyOk(okRows) {
             def id = scheduleNewId()
             s.id = id
             if (priorLastFired != null) s.lastFired = priorLastFired
+            scheduleStampActive(s, replaced)
             map[id] = s
             count++
         }
@@ -11436,6 +11451,8 @@ def armEnabledSchedule(id, s, long nowMs, result) {
         } else if (kind == "once") {
             def atMs = scheduleOnceToMs(tr?.at)
             def how = onceScheduleDisposition(atMs, nowMs)
+            // It was turned on after its time, so there is no missed run to catch up.
+            if (how == "catchup" && (atMs as long) <= scheduleActiveFromMs(s)) how = "drop"
             if (how == "schedule") {
                 runOnce(new Date(atMs as long), "scheduledJobHandler", scheduleJobOptions(id))
                 result.registered++
@@ -11518,6 +11535,19 @@ def schedulerSunRetry(data) {
 
 def scheduleOnceCatchUpMs() {
     return 10L * 60L * 1000L
+}
+
+// When this schedule last started waiting for its time: created, turned on, or given a new
+// trigger. Catch-up ignores times before this. Schedules saved by older versions have none.
+def scheduleActiveFromMs(s) {
+    try { return s?.activeFrom == null ? 0L : (s.activeFrom as long) } catch (e) { return 0L }
+}
+
+// Any other edit keeps the earlier moment, so saving a name does not drop a late run.
+def scheduleStampActive(s, existing) {
+    boolean same = existing instanceof Map && existing.enabled == true && s.enabled == true && existing.trigger == s.trigger
+    if (!same) s.activeFrom = now()
+    else if (existing.activeFrom != null) s.activeFrom = existing.activeFrom
 }
 
 // "schedule" (future), "catchup" (up to 10 minutes late), "drop", or "invalid".
@@ -12276,7 +12306,7 @@ def cleanupSchedules() {
                 if (recent == null) recent = scheduleRecentSunMs(s, now as long)
                 long last = 0L
                 try { if (s.lastFired != null) last = s.lastFired as long } catch (e) {}
-                if (recent != null && last < (recent as long)) clockCatchUp << id.toString()
+                if (recent != null && last < (recent as long) && scheduleActiveFromMs(s) < (recent as long)) clockCatchUp << id.toString()
             }
             continue
         }
@@ -12575,6 +12605,7 @@ def schedulesStageOne(Map map, Map s) {
     def existing = map[id]
     if (existing && existing.lastFired != null) s.lastFired = existing.lastFired
     if (existing && existing.lastResult instanceof Map) s.lastResult = existing.lastResult
+    scheduleStampActive(s, existing)
     map[id] = s
     def cycleErr = schedulesModeCycleError(map)
     if (cycleErr) {
@@ -13210,6 +13241,7 @@ def schedulesToggle() {
     }
     def priorJson = state.schedulesJson
     s.enabled = (s.enabled != true)
+    if (s.enabled == true) s.activeFrom = now()
     map[id] = s
     def cycleErr = schedulesModeCycleError(map)
     if (cycleErr) {
