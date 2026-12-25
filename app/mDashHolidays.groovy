@@ -839,8 +839,12 @@ def holidayFetch(boolean force) {
     def s = state.config.settings
     def hav = s.havdalah ?: [:]
     Calendar cal = Calendar.getInstance(tz ?: TimeZone.getDefault())
+    cal.setTimeInMillis(now())
+    // Start a week back. A reload during Shabbat or Yom Tov must still see the candle
+    // lighting that began it, or the span disappears and havdalah never runs.
+    cal.add(Calendar.DATE, -7)
     String start = String.format("%04d-%02d-%02d", cal.get(Calendar.YEAR), cal.get(Calendar.MONTH) + 1, cal.get(Calendar.DATE))
-    cal.add(Calendar.DATE, 400)
+    cal.add(Calendar.DATE, 407)
     String end = String.format("%04d-%02d-%02d", cal.get(Calendar.YEAR), cal.get(Calendar.MONTH) + 1, cal.get(Calendar.DATE))
     String geo = holidayCoordsUsable(lat, lon, place.tz?.toString()) ? "geo=pos&latitude=${lat}&longitude=${lon}&tzid=${tz.getID()}" : "geo=zip&zip=${zip}"
     String havMinutes = holidaySettingText(hav.minutes, "42")
