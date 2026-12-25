@@ -282,5 +282,20 @@ check(offCues([["First", "09:00", 60], ["Quiet", "10:15", 60, false]]) == ["10:0
 check(offCues([["A", "09:00", 60], ["B", "09:30", 60], ["C", "10:15", 60], ["Inside", "10:20", 10]]) == ["11:15"], "a chain of events turns the room off once, at the end")
 check(offCues([["Long", "09:00", 180, false], ["Short", "10:00", 30]]) == ["10:30"], "a longer event that runs no cues does not leave the lights on")
 
+// Each event has its own off cue here: [name, start, minutes, off offset in minutes].
+def ownOffs = { List events, String controlId = "c", List extra = [] ->
+    def config = syn.synagogueDefaultConfig()
+    config.spaces = [[id: "s", name: "Main", stayOnGapMin: 45,
+        controls: [[id: "c", name: "Lights", kind: "light", devices: [[id: "5", name: "Lights"]]]],
+        cues: events.collect { [id: "off", controlId: "c", action: "off", anchor: "end", offsetMin: it[3], appliesTo: [it[0]]] }]]
+    config.bookings = events.collect { [id: it[0], name: it[0], date: "2026-12-24", start: it[1], minutes: it[2], spaceId: "s"] }
+    def built = syn.synagogueExpand(config, [tz: tz, now: RegHub.clock, zmanim: [:], flags: [:], sun: [:], events: [], horizon: 3])
+    return built.actions.findAll { it.cueId == "off" && !it.suppressed }.collect { it.occName + " " + new Date(it.at as long).format("HH:mm", tz) }
+}
+check(ownOffs([["A", "09:00", 60, 0], ["B", "10:30", 60, 0]]) == ["B 11:30"], "each event can have its own off cue")
+check(ownOffs([["A", "09:00", 60, 30], ["B", "10:20", 25, -20], ["C", "10:50", 60, 0]]) == ["C 11:50"], "a held off cue still holds the ones before it")
+check(ownOffs([["A", "09:00", 60, 60], ["C", "10:50", 60, 0]]) == ["C 11:50"], "a late off cue does not land in the next event")
+check(ownOffs([["A", "09:00", 60, 30], ["B", "10:05", 20, -15]]) == ["B 10:10", "A 10:30"], "an off cue that comes after every other one still runs")
+
 if (failed) { println "${failed} hub regression check(s) failed"; System.exit(1) }
 println "hub regressions ok"
