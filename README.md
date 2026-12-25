@@ -1092,7 +1092,8 @@ Open **Logs** in the Hubitat admin UI and filter for **Modern Dashboard** (devic
 - Lock and HSM PINs are validated by this SmartApp before commands are sent; they
   are not Hubitat user-account passwords.
 - Optional **Dashboard password** adds a second gate before the UI loads device
-  data. The password is checked server-side; a signed session in browser storage
+  data. The password is checked server-side, and after five wrong tries each
+  further try waits 30 seconds; a random session in browser storage
   renews for seven days while the dashboard is used, then expires after a week of
   inactivity. This does not replace the OAuth URL token — treat dashboard links
   as secrets either way.
