@@ -320,5 +320,10 @@ check(syn.synagogueDue(lateOff, ms("2026-12-24 10:59"), [:]) == [], "an off cue 
 check(syn.synagogueDue(lateOff, ms("2026-12-24 11:00") + 1000L, [:]).size() == 1, "an off cue an hour after the end runs even when the event has no start cue")
 check(syn.synagogueDue(lateOff, ms("2026-12-24 11:31"), [:]) == [], "it is still dropped when the hub is more than 30 minutes late")
 
+// --- Menu order ---
+startMain("2026-12-24 08:00")
+main.saveNavOrderFromList(["fans", "lights", "nonsense"])
+check(RegHub.state.navOrder == "fans,lights", "Fans keeps its place in a saved menu order (${RegHub.state.navOrder})")
+
 if (failed) { println "${failed} hub regression check(s) failed"; System.exit(1) }
 println "hub regressions ok"
