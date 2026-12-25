@@ -1454,7 +1454,7 @@ const server = createServer(async (req, res) => {
       return res.end(JSON.stringify({ ok: true, order: validated }));
     }
   }
-  const VALID_NAV_KEYS = new Set(["lights", "locks", "scenes", "hub-mode", "security", "blinds", "scheduling", "sensors", "thermostats", "music", "cameras", "favorites"]);
+  const VALID_NAV_KEYS = new Set(["lights", "locks", "scenes", "hub-mode", "security", "blinds", "fans", "outlets", "scheduling", "sensors", "thermostats", "music", "cameras", "favorites", "synagogue"]);
   if (p === "/settings/nav-order" || p === "/nav-order") {
     const orderParam = url.searchParams.get("order");
     if (req.method === "GET" && orderParam) {
