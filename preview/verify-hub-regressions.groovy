@@ -81,6 +81,8 @@ def load = { String path ->
     cc.scriptBaseClass = RegScript.name
     new GroovyShell(this.class.classLoader, new Binding(), cc).parse(new File(path))
 }
+// The dashboard app is large and slow to parse, so it is parsed once. Each case gets its own instance.
+def mainClass = null
 int failed = 0
 def check = { boolean ok, String what -> println((ok ? "ok " : "FAIL ") + what); if (!ok) failed++ }
 def MAIN = "app/ModernLightsDashboard.groovy.template"
@@ -137,21 +139,30 @@ def testTemplate = testApp.holidayEmptyTemplate()
 testTemplate.start.states = [[id: "5", kind: "light", on: true]]
 testTemplate.end.states = [[id: "5", kind: "light", on: false]]
 RegHub.state.config = [settings: testApp.holidayDefaultSettings() + [holidayMode: "Shabbat", endMode: "Home"], templates: [shabbat: testTemplate], occasions: [:], pausedOccasions: [], spanOverrides: [:]]
-for (at in ["2026-12-28 10:00", "2026-12-28 11:00"]) {
+for (at in ["2026-12-28 10:00", "2026-12-28 10:13"]) {
     RegHub.clock = ms(at)
     testApp.holidayStartTestSpan()
-    for (long t = ms(at); t <= ms(at) + 15 * 60000L; t += 60000L) {
+    def begun = RegHub.state.runtime.testSpan
+    for (early in [0L, 1L, 5L, 12L]) {
+        RegHub.clock = ms(at) + early * 60000L + 30000L
+        testApp.holidayStartTestSpan()
+        check(RegHub.state.runtime.testSpan == begun && testApp.holidayTestWaitText() != "", "a test started ${at} cannot be started again ${early} min 30 s later")
+    }
+    for (long t = ms(at); t < ms(at) + 13 * 60000L; t += 60000L) {
         RegHub.clock = t
         if (RegHub.jobs.any { it.at <= t }) { RegHub.jobs = []; testApp.holidayFire() }
     }
 }
-check(testRuns == [true, false, true, false] && RegHub.location.mode == "Home", "a second test span runs like the first (${testRuns})")
+check(testRuns == [true, false, true, false] && RegHub.location.mode == "Home", "a second test span runs a minute after the first ends (${testRuns})")
 
 // --- Scheduler: only a run missed while the schedule was waiting is caught up ---
 def lamp = null
 def main = null
 def startMain = { String at ->
-    main = load(MAIN)
+    if (mainClass == null) mainClass = load(MAIN).class
+    RegHub.reset()
+    main = mainClass.newInstance()
+    main.binding = new Binding()
     lamp = new RegDevice(id: 5, displayName: "Lamp", attrs: [switch: "on"])
     RegHub.settings.lights = [lamp]
     RegHub.clock = ms(at)
