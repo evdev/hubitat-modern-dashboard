@@ -18583,6 +18583,7 @@
     if (s.nextFire != null) {
       const rel = fmtSchedRelativeFuture(s.nextFire);
       const abs = fmtSchedTime(s.nextFire, s.nextFireHm, s.nextFireOn);
+      if (schedIsSkipped(s)) return { primary: "Skipped once", secondary: abs, muted: true };
       if (restriction === "blocked") {
         return {
           primary: "Won't run in " + currentHubMode + " mode",
@@ -18623,6 +18624,9 @@
   }
 
   function schedLastRunText(s) {
+    if (s?.lastResult?.skipped === "once" && s.lastFired != null) {
+      return { primary: "Skipped", secondary: fmtSchedTime(s.lastFired, s.lastFiredHm, s.lastFiredOn) + " \u00b7 As you asked", muted: true, skipped: true };
+    }
     if (s?.lastResult?.skipped === "mode" && s.lastFired != null) {
       const rel = typeof formatSensorLastEvent === "function" ? formatSensorLastEvent(s.lastFired) : "";
       const when = fmtSchedTime(s.lastFired, s.lastFiredHm, s.lastFiredOn);
@@ -18764,6 +18768,17 @@
       // Invalidate /data polls that began while this mutation was in flight.
       schedulesRefreshEpoch++;
     });
+  }
+
+  function schedIsSkipped(s) { return !!s.skipAt && s.skipAt === s.nextFire; }
+
+  // Leaves out the next run of a schedule, or takes that back.
+  async function skipSchedule(s, skip) {
+    const at = fmtSchedTime(s.nextFire, s.nextFireHm, s.nextFireOn);
+    const res = await schedMutationApi("skip", { id: s.id, skip });
+    applySchedulesResponse(res);
+    if (!res?.ok) flash(res?.error || "The schedule did not change", true);
+    else flash(skip ? s.name + " skips " + at + ", then runs as usual" : s.name + " runs at " + at);
   }
 
   function schedBeginRowOp(id) {
@@ -18975,6 +18990,24 @@
       }
     });
     foot.appendChild(testBtn);
+
+    if ("skipAt" in s && s.enabled && s.nextFire) {
+      const skipBtn = ce("button", "ghost-btn sched-icon-btn");
+      skipBtn.type = "button";
+      skipBtn.textContent = schedIsSkipped(s) ? "Undo skip" : "Skip once";
+      skipBtn.disabled = rowBusy;
+      skipBtn.addEventListener("click", async (e) => {
+        e.stopPropagation();
+        if (!schedBeginRowOp(s.id)) return;
+        hapticTap();
+        renderSchedulerActive();
+        try { await skipSchedule(s, !schedIsSkipped(s)); } finally {
+          schedEndRowOp(s.id);
+          renderSchedulerActive();
+        }
+      });
+      foot.appendChild(skipBtn);
+    }
 
     const delBtn = ce("button", "ghost-btn sched-icon-btn sched-del-btn");
     delBtn.type = "button";

@@ -28,10 +28,20 @@ class SynagogueHubStub extends Script {
         scheduleSunMs: { which, offset, date -> parentSunCalls++; null },
         synagogueScheduleNames: { [:] }
     ]
+    /**
+     * Stub value, preferring a variable the test script assigned.
+     * A Groovy script's property write lands on the binding, not on this field, so a
+     * direct field read would miss every `app.clock = ...` / `app.alertDevices = ...`.
+     */
+    private Object stubVar(String name, Object fallback) {
+        def b = getBinding()
+        if (b != null && b.hasVariable(name)) return b.getVariable(name)
+        return fallback
+    }
     // The app's own sun lookup. Six in the morning and six in the evening, New York.
     boolean sunMissing = false
     def getSunriseAndSunset(Map opts) {
-        if (sunMissing) return [sunrise: null, sunset: null]
+        if (stubVar("sunMissing", sunMissing)) return [sunrise: null, sunset: null]
         def day = opts?.date instanceof Date ? opts.date : new Date()
         def at = { int hour ->
             def cal = Calendar.getInstance(TimeZone.getTimeZone("America/New_York"))
@@ -44,8 +54,19 @@ class SynagogueHubStub extends Script {
         }
         return [sunrise: at(6), sunset: at(18)]
     }
-    long now() { return clock ? clock : System.currentTimeMillis() }
-    def httpGet(Map m, Closure c) { httpLog << String.valueOf(m?.uri) }
+    // Read clock through the binding. A script property write (`app.clock = ...`)
+    // lands on the binding, so reading the field here always saw 0 and now()
+    // returned the real clock. Quiet-hours and digest tests then ran at the wrong time.
+    long now() {
+        def c = stubVar("clock", clock)
+        long ms = c instanceof Number ? ((Number) c).longValue() : 0L
+        return ms ? ms : System.currentTimeMillis()
+    }
+    def httpGet(Map m, Closure c) {
+        httpLog << String.valueOf(m?.uri)
+        def answer = stubVar("httpAnswer", null)
+        if (answer) c.call([status: 200, data: answer.call(m)])
+    }
     def unschedule(Object... args) {}
     def schedule(Object... args) {}
     def runOnce(Object... args) {}
@@ -595,6 +616,27 @@ check(app.synagogueResultFor("monThu|2026-10-05|late|day", app.state.runtime.his
 
 def grouped = app.synagogueCheckCalendar([calendar: [id: "cal"]], [cal: ics])
 check(grouped.ok == true && grouped.count >= 1 && grouped.groups.any { it.title == "Board meeting" && it.count >= 1 && it.next?.size() >= 1 }, "checking a calendar groups titles and the next times")
+// A calendar from its address, the way the hub hands it over: a reader when asked for text, else a stream.
+def priorState = [:] + app.state
+def feed = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:a\r\nSUMMARY:Hall\r\nDTSTART:20990101T180000Z\r\nDTEND:20990101T200000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+def link = "https://calendar.google.com/calendar/ical/x/private-y/basic.ics"
+app.clock = 4070900000000L
+def asHub = { body -> { m -> m.textParser ? new StringReader(body) : new ByteArrayInputStream(body.bytes) } }
+[["as text", asHub(feed)], ["as a stream", { m -> new ByteArrayInputStream(feed.bytes) }], ["as a string", { m -> feed }]].each { how, answer ->
+    app.httpAnswer = answer
+    app.state.clear()
+    app.state.config = [calendars: [[id: "c", name: "Rentals", url: link]]]
+    app.synagogueFetchCalendars(true)
+    check(app.state.ical.events.size() == 1 && app.state.ical.error == "", "a rental calendar is read ${how}: ${app.state.ical.error}")
+    check(app.synagogueCheckCalendar([calendar: [id: "n", url: link]], null).count == 1, "its link is checked ${how}")
+}
+app.httpAnswer = asHub("<html>sign in</html>")
+app.synagogueFetchCalendars(true)
+check(app.state.ical.events.size() == 1 && app.state.ical.error.contains("secret iCal link"), "a web page keeps the last copy and says what is needed")
+check(app.synagogueCheckCalendar([calendar: [id: "n", url: link]], null).error.contains("secret iCal link"), "checking a web page says so too")
+app.httpAnswer = null
+app.clock = 0L
+app.state.clear(); app.state.putAll(priorState)
 def webpage = app.synagogueCheckCalendar([calendar: [id: "bad", url: "https://calendar.google.com/calendar/u/0/r"]], [bad: "<html>calendar</html>"])
 check(webpage.ok == false && webpage.error?.toString()?.contains("secret iCal link"), "a web page link is refused in plain words")
 
