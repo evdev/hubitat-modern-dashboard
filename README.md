@@ -453,8 +453,8 @@ triggers.
 | Hub mode | Set location mode |
 
 Each schedule row shows last run and next run. Use the per-row toggle to
-enable/disable, or **Run actions now** to fire immediately (ignores pause and
-mode restrictions). Times follow the hub timezone and display in 12h or 24h
+enable/disable, **Skip once** to leave out the next run, or **Run actions now**
+to fire immediately (ignores pause and mode restrictions). Times follow the hub timezone and display in 12h or 24h
 format per the **Use 24-hour time in scheduler** app preference (stored internally
 as 24h for reliable firing).
 
@@ -1139,7 +1139,7 @@ Nothing to edit.
 | `POST /snapshot/save`, `/snapshot/restore` | Light snapshots |
 | `POST /lights/bulk` | Bulk on/off by scope |
 | `POST /hub-mode`, `/hsm`, `/scene/activate` | Mode, security, scenes |
-| `GET/POST /schedules/*` | Scheduler CRUD, toggle, test |
+| `GET/POST /schedules/*` | Scheduler CRUD, toggle, skip once, test |
 | `POST /settings/room-order`, `/nav-order`, `/favorites`, `/embed-cards`, `/time-cards`, `/notification-cards`, `/settings/favorites-layout` | Layout sync, favorites, special tiles, HTML `htmlSizes` / `htmlZooms` |
 | `GET/POST /notifications/*`, `/tile-notifications/*` | Popup and tile notification queues |
 | `GET/POST /auth/*` | Optional dashboard password gate |

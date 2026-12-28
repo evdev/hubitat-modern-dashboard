@@ -2849,6 +2849,7 @@ const server = createServer(async (req, res) => {
       }
       const prior = { ...s, trigger: { ...s.trigger }, action: { ...s.action } };
       s.enabled = !s.enabled;
+      s.skipAt = null;
       const cycleErr = modeCycleError(state.schedules);
       if (cycleErr) {
         s.enabled = !s.enabled;
@@ -2864,6 +2865,13 @@ const server = createServer(async (req, res) => {
       }
       res.writeHead(200, { "Content-Type": "application/json" });
       return res.end(JSON.stringify({ ok: true, id, enabled: s.enabled, schedules: mockSchedulesList() }));
+    }
+    if (sub === "skip") {
+      const s = state.schedules.find((x) => x.id === body?.id);
+      const ok = !!s && (!body.skip || (!!s.enabled && !!s.nextFire));
+      if (ok) s.skipAt = body.skip ? s.nextFire : null;
+      res.writeHead(ok ? 200 : s ? 422 : 404, { "Content-Type": "application/json" });
+      return res.end(JSON.stringify({ ok, error: ok ? undefined : s ? "This schedule has no next run to skip" : "not found", schedules: mockSchedulesList() }));
     }
     if (sub === "upload") {
       const items = mockBundleItems(body);
@@ -3164,7 +3172,7 @@ function mockSchedulesList() {
   return state.schedules.map((s) => ({
     id: s.id, name: s.name, enabled: s.enabled,
     summary: mockScheduleSummary(s),
-    lastFired: s.lastFired, nextFire: s.nextFire, lastResult: s.lastResult || null,
+    lastFired: s.lastFired, nextFire: s.nextFire, skipAt: s.skipAt || null, lastResult: s.lastResult || null,
     trigger: s.trigger, action: s.action,
     onlyInModes: s.onlyInModes || [],
     ts: s.ts,

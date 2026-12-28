@@ -210,6 +210,28 @@ RegHub.clock += 60000L
 main.schedImportApplyOk([rule()])
 check(main.parseSchedulesMap().size() == 1, "importing an edited rule again replaces it")
 
+// --- Scheduler: skip the next run once, also from mDash Tablet ---
+def skipping = { Map b -> RegHub.body = b; main.schedulesSkip(); reply() }
+def row = { String rowId -> main.parseSchedulesMap()[rowId] }
+startMain("2026-12-24 07:00"); id = save([:])
+def skipped = skipping([id: id, skip: true])
+check(skipped.ok && skipped.schedules[0].skipAt == row(id).nextFire && main.schedulesJsonFragment().contains('"skipAt":' + row(id).nextFire), "the next run can be skipped, and both lists say so")
+save([id: id, name: "Renamed"])
+check(row(id).skipAt == row(id).nextFire, "a new name keeps the skip")
+RegHub.clock = ms("2026-12-24 08:00"); main.scheduledJobHandler([id: id]); cleanupAt("2026-12-24 08:05")
+check(lamp.calls == [] && row(id).lastResult.skipped == "once" && row(id).skipAt == null && row(id).nextFire == ms("2026-12-25 08:00"), "it does nothing once, is not caught up, and the next one is planned")
+RegHub.clock = ms("2026-12-25 08:00"); main.scheduledJobHandler([id: id])
+check(lamp.calls == ["off"], "the next day it runs again")
+skipping([id: id, skip: true]); skipping([id: id, skip: false])
+check(row(id).skipAt == null, "a skip can be taken back")
+skipping([id: id, skip: true]); save([id: id, trigger: [kind: "daily", time: "09:00"]])
+check(row(id).skipAt == null, "a new time ends the skip")
+skipping([id: id, skip: true]); RegHub.body = [id: id]; main.schedulesToggle()
+check(row(id).skipAt == null && !skipping([id: id, skip: true]).ok && RegHub.rendered.status == 422, "a schedule that is off has nothing to skip")
+RegHub.settings.dashboardPasswordEnabled = true; RegHub.settings.dashboardPassword = "secret"
+skipping([id: id, skip: true])
+check(RegHub.rendered.status == 401, "skipping asks for the dashboard password")
+
 // --- Dashboard password ---
 startMain("2026-12-24 08:00")
 RegHub.settings.dashboardPasswordEnabled = true
