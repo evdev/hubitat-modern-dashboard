@@ -1,4 +1,4 @@
-// Modern Dashboard v0.4.84
+// Modern Dashboard v0.4.85
 // Author: Ephrayim (evdev)
 // Distribution: https://github.com/evdev/hubitat-modern-dashboard
 // License: Apache License 2.0 (see LICENSE in repository)
@@ -16,7 +16,7 @@ import groovy.transform.Field
 @Field private static String LOCAL_ASSET_CACHE_VERSION = ""
 @Field private static int LOCAL_ASSET_CACHE_BYTES = 0
 @Field private static final int LOCAL_ASSET_CACHE_MAX_BYTES = 768 * 1024
-@Field private static final String MLD_DEPLOYED_VERSION = "0.4.84"
+@Field private static final String MLD_DEPLOYED_VERSION = "0.4.85"
 @Field private static List LOCAL_FILE_NAME_CACHE = null
 @Field private static long LOCAL_FILE_NAME_CACHE_AT = 0L
 @Field private static final long LOCAL_FILE_NAME_CACHE_TTL = 30000L
@@ -87,7 +87,7 @@ def mainPage() {
                 "<b>Hub-only:</b> UI and API run on your hub — no Maker API." +
                 (schedulerDisabled != true ? " <b>Scheduler:</b> manage schedules from the dashboard, including remotely." : "")
             )
-            paragraph "<small>Version 0.4.84 · Ephrayim (evdev) · Apache License 2.0 · <a href='https://github.com/evdev/hubitat-modern-dashboard' target='_blank'>Source</a></small>"
+            paragraph "<small>Version 0.4.85 · Ephrayim (evdev) · Apache License 2.0 · <a href='https://github.com/evdev/hubitat-modern-dashboard' target='_blank'>Source</a></small>"
         }
         if (assetsOk) {
             section("Dashboard links") {
@@ -3431,6 +3431,7 @@ mappings {
     path("/schedules/schema") { action: [GET: "schedulesSchemaGet"] }
     path("/schedules/delete") { action: [POST: "schedulesDelete"] }
     path("/schedules/toggle") { action: [POST: "schedulesToggle"] }
+    path("/schedules/skip") { action: [POST: "schedulesSkip"] }
     path("/schedules/test") { action: [POST: "schedulesTest"] }
     path("/mcp") { action: [GET: "mcpGet", POST: "mcpPost"] }
     path("/holidays") { action: [GET: "holidaysGet"] }
@@ -3476,7 +3477,7 @@ def renderIndex() {
     // and do not proxy icons through Hubitat Cloud (binary responses get corrupted).
     // Version lives in the FILENAME, not a query string: raw.githubusercontent.com
     // caches by path only and ignores "?v=" for cache-key purposes (0.3.86).
-    def iconHref = "https://raw.githubusercontent.com/evdev/hubitat-modern-dashboard/beta/dist/upload/mld-icon-192-0.4.84.png"
+    def iconHref = "https://raw.githubusercontent.com/evdev/hubitat-modern-dashboard/beta/dist/upload/mld-icon-192-0.4.85.png"
     html = html.replaceAll(/href="icons\/icon-192\.png[^"]*"/, "href=\"${iconHref}\"")
     def title = htmlEsc(resolvedDashboardName())
     html = html.replace('<title>mDash</title>', "<title>${title}</title>")
@@ -3598,7 +3599,7 @@ def renderManifest() {
     // Version lives in the FILENAME (not "?v="): raw.githubusercontent.com ignores query
     // strings for cache-key purposes, so a query-only bump never busts its edge cache (0.3.86).
     for (def size : ["192", "512", "1024"]) {
-        def src = "https://raw.githubusercontent.com/evdev/hubitat-modern-dashboard/beta/dist/upload/mld-icon-${size}-0.4.84.png"
+        def src = "https://raw.githubusercontent.com/evdev/hubitat-modern-dashboard/beta/dist/upload/mld-icon-${size}-0.4.85.png"
         def sizes = "${size}x${size}"
         icons << '{"src":' + jsonStr(src) + ',"sizes":"' + sizes + '","type":"image/png","purpose":"any"}'
         icons << '{"src":' + jsonStr(src) + ',"sizes":"' + sizes + '","type":"image/png","purpose":"maskable"}'
@@ -11350,6 +11351,7 @@ def schedulesJsonFragment() {
         out << ",\"nextFire\":" << (nextFire == null ? "null" : nextFire.toString())
         out << ",\"nextFireHm\":" << jsonStr(nextFire == null ? "" : hubWallHm(nextFire))
         out << ",\"nextFireOn\":" << jsonStr(nextFire == null ? "" : hubWallOn(nextFire))
+        out << ",\"skipAt\":" << (s?.skipAt == null ? "null" : s.skipAt.toString())
         out << ",\"trigger\":" << groovy.json.JsonOutput.toJson(s?.trigger ?: [:])
         out << ",\"action\":" << groovy.json.JsonOutput.toJson(s?.action ?: [:])
         out << ",\"onlyInModes\":["
@@ -11696,6 +11698,12 @@ def scheduledJobHandler(data) {
             }
         }
     }
+    if (scheduleTakeSkip(s)) {
+        log.info "Modern Dashboard: schedule skipped this once — ${scheduleLogName(id, s)}"
+        s.lastResult = [ok: true, skipped: "once", ts: now()]
+        scheduleAdvanceAfterTrigger(id, s, map, true)
+        return
+    }
     log.info "Modern Dashboard: schedule ran — ${scheduleLogName(id, s)} · ${scheduleSummary(s)} · ${scheduleActionLogSummary(s?.action)}"
     def result = newScheduleActionResult()
     try {
@@ -11718,6 +11726,16 @@ def scheduledJobHandler(data) {
     // The trigger already fired. Re-arm even when saving the result failed,
     // or a sunrise/sunset job would not be scheduled again.
     scheduleAdvanceAfterTrigger(id, s, map, true)
+}
+
+// Skip once was pressed for this run. The mark is used up, also when it belongs to a run that never came.
+// Sunrise and sunset move a little from day to day, and a catch-up can be up to ten minutes late.
+def scheduleTakeSkip(s) {
+    if (s?.skipAt == null || s?.trigger?.kind?.toString() == "mode") return false
+    long off = 86400000L
+    try { off = Math.abs(now() - (s.skipAt as long)) } catch (e) {}
+    s.remove("skipAt")
+    return off < 3600000L
 }
 
 def scheduleLogName(id, s) {
@@ -12401,6 +12419,7 @@ def schedulesListForClient(mapIn = null) {
             nextFire: s?.nextFire,
             nextFireHm: s?.nextFire == null ? "" : hubWallHm(s.nextFire),
             nextFireOn: s?.nextFire == null ? "" : hubWallOn(s.nextFire),
+            skipAt: s?.skipAt,
             lastResult: (s?.lastResult instanceof Map) ? s.lastResult : null,
             trigger: s?.trigger,
             action: s?.action,
@@ -12646,6 +12665,8 @@ def schedulesStageOne(Map map, Map s) {
     if (existing?.importKey && !s.importKey) s.importKey = existing.importKey
     if (existing && existing.lastResult instanceof Map) s.lastResult = existing.lastResult
     scheduleStampActive(s, existing)
+    // A skipped run stays skipped after a new name or action, but not after a new time.
+    if (existing?.skipAt != null && s.enabled == true && existing.trigger == s.trigger) s.skipAt = existing.skipAt
     map[id] = s
     def cycleErr = schedulesModeCycleError(map)
     if (cycleErr) {
@@ -13282,6 +13303,7 @@ def schedulesToggle() {
     def priorJson = state.schedulesJson
     s.enabled = (s.enabled != true)
     if (s.enabled == true) s.activeFrom = now()
+    s.remove("skipAt")
     map[id] = s
     def cycleErr = schedulesModeCycleError(map)
     if (cycleErr) {
@@ -13305,6 +13327,26 @@ def schedulesToggle() {
     out << ",\"schedules\":" << groovy.json.JsonOutput.toJson(schedulesListForClient())
     out << "}"
     return renderJsonNoStore( withAuthJson(out.toString()), 200)
+}
+
+// Skips the next run only, or takes that back. body: {id, skip}. mDash Tablet asks for this too.
+def schedulesSkip() {
+    if (!guardDashboardAccess()) return renderAuthRequired()
+    if (!guardSchedulerEnabled()) return
+    def body = parseRequestJson()
+    def id = body?.id?.toString()?.trim()
+    if (!id) return renderJsonNoStore('{"ok":false,"error":"missing id"}', 400)
+    def parsed = parseSchedulesMapResult()
+    if (parsed.ok != true) return renderSchedulesStoreError(parsed)
+    def map = parsed.map instanceof Map ? parsed.map : [:]
+    def s = map[id]
+    if (!s) return renderJsonNoStore('{"ok":false,"error":"not found"}', 404)
+    if (body.skip == true) {
+        if (s.enabled != true || s.nextFire == null) return renderJsonNoStore('{"ok":false,"error":"This schedule has no next run to skip"}', 422)
+        s.skipAt = s.nextFire
+    } else s.remove("skipAt")
+    saveSchedulesMap(map)
+    return renderJsonNoStore(withAuthJson(groovy.json.JsonOutput.toJson([ok: true, id: id, schedules: schedulesListForClient(map)])), 200)
 }
 
 def schedulesTest() {

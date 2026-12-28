@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.85
+
+- **Scheduler:** Skip once leaves out the next run of a schedule, and Undo skip takes that back. Schedules shared with mDash Tablet can be skipped from the tablet too. Update Modern Dashboard.
+
+- **Synagogue:** Google rental calendars are read as text. A calendar could show as not reachable although its link was right. A link to a web page now says that the secret iCal link is needed. Update mDash Synagogue.
+
 ## 0.4.84
 
 - **Order:** Lights and other devices with a number in their name are listed by that number: Track 1, Track 2, Track 10. This includes choosing devices for a schedule. An order you arranged yourself, such as Favorites, does not change. Update Modern Dashboard.
