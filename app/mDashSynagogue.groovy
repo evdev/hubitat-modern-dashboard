@@ -2095,6 +2095,14 @@ def synagogueFetchFarZman(Map body) {
     return [ok: true, date: date, zmanim: row]
 }
 
+// Google sends text/calendar. Asked for as text, the hub gives a reader; without that it gives a stream.
+def synagogueCalendarGet(url) { return [uri: url, contentType: "text/plain", textParser: true, timeout: 30] }
+
+def synagogueCalendarText(data) {
+    if (data == null) return ""
+    return (data instanceof CharSequence ? data.toString() : data.text?.toString()) ?: ""
+}
+
 def synagogueCheckCalendar(Map body, ics) {
     def cal = body?.calendar instanceof Map ? body.calendar : [:]
     def id = cal.id?.toString() ?: ""
@@ -2105,9 +2113,8 @@ def synagogueCheckCalendar(Map body, ics) {
         if (norm.ok != true) return norm
         def box = [text: "", failed: false]
         try {
-            httpGet([uri: norm.url, timeout: 30]) { resp ->
-                def rendered = resp?.data?.toString() ?: ""
-                if (rendered.contains("BEGIN:VCALENDAR")) box.text = rendered
+            httpGet(synagogueCalendarGet(norm.url)) { resp ->
+                box.text = synagogueCalendarText(resp?.data)
             }
         } catch (e) {
             box.failed = true
@@ -2184,11 +2191,9 @@ def synagogueFetchCalendars(boolean force) {
         }
         def box = [text: "", status: 0, failed: false]
         try {
-            httpGet([uri: norm.url, timeout: 30]) { resp ->
+            httpGet(synagogueCalendarGet(norm.url)) { resp ->
                 box.status = resp?.status ?: 0
-                def data = resp?.data
-                def rendered = data?.toString() ?: ""
-                if (data instanceof CharSequence || rendered.contains("BEGIN:VCALENDAR")) box.text = rendered
+                box.text = synagogueCalendarText(resp?.data)
             }
         } catch (e) {
             box.failed = true
